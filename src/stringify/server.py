@@ -95,7 +95,7 @@ def _upscale(img: Image.Image) -> Image.Image:
     return img.resize((img.width * f, img.height * f), Image.NEAREST)
 
 
-def create_app(store: Store) -> FastAPI:
+def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAPI:
     app = FastAPI(title="Stringify")
 
     @app.middleware("http")
@@ -108,7 +108,7 @@ def create_app(store: Store) -> FastAPI:
 
     # added last so it runs first (outermost)
     app.add_middleware(TrustedHostMiddleware,
-                       allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+                       allowed_hosts=list(allowed_hosts))
     pool = ThreadPoolExecutor(max_workers=1)
     jobs: dict[str, dict] = {}
     lock = threading.Lock()

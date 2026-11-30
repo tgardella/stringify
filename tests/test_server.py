@@ -27,7 +27,7 @@ def store(tmp_path):
 
 @pytest.fixture
 def client(store):
-    return TestClient(create_app(store))
+    return TestClient(create_app(store), base_url="http://localhost")
 
 
 @pytest.fixture
@@ -161,7 +161,7 @@ def test_cross_origin_and_host_protection(client, pid):
     url = f"/api/projects/{pid}/progress"
     body = {"chunk": 1, "step": 1}
     assert client.put(url, json=body, headers={"Origin": "http://evil.example"}).status_code == 403
-    assert client.put(url, json=body, headers={"Origin": "http://testserver"}).status_code == 200
+    assert client.put(url, json=body, headers={"Origin": "http://localhost"}).status_code == 200
     assert client.get("/api/inventory", headers={"Host": "evil.example"}).status_code == 400
 
 
@@ -170,7 +170,7 @@ def test_progress_validation_and_persistence(client, store, pid):
     assert client.put(f"/api/projects/{pid}/progress", json={"chunk": "a", "step": 0}).status_code == 400
     assert client.put(f"/api/projects/{pid}/progress", json={"chunk": 1}).status_code == 400
     client.put(f"/api/projects/{pid}/progress", json={"chunk": 4, "step": 7})
-    c2 = TestClient(create_app(store))
+    c2 = TestClient(create_app(store), base_url="http://localhost")
     assert c2.get(f"/api/projects/{pid}/progress").json() == {"chunk": 4, "step": 7}
 
 
