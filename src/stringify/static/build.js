@@ -9,6 +9,7 @@ export async function render(root, params) {
   let alive = true;
   let saveTimer = null;
   let dirty = false;
+  let inFlight = false;   // a PUT is outstanding; it may be lost at unload, so flush resends
   let savedTimer = null;
 
   const on = (target, type, fn) => { target.addEventListener(type, fn); listeners.push([target, type, fn]); };
@@ -50,9 +51,14 @@ export async function render(root, params) {
   }
   async function save() {
     clearTimeout(saveTimer); saveTimer = null;
-    dirty = false;
-    try { await api("PUT", `${base}/progress`, { chunk, step }); if (alive) flash("Saved"); }
-    catch (err) { dirty = true; if (alive) flash("Not saved"); }
+    const c = chunk, s = step;
+    inFlight = true;
+    try {
+      await api("PUT", `${base}/progress`, { chunk: c, step: s });
+      if (c === chunk && s === step) dirty = false;   // stays dirty if the position moved meanwhile
+      if (alive) flash("Saved");
+    } catch (err) { dirty = true; if (alive) flash("Not saved"); }
+    finally { inFlight = false; }
   }
   function scheduleSave() {
     dirty = true;
@@ -61,7 +67,7 @@ export async function render(root, params) {
     saveTimer = setTimeout(save, 300);
   }
   function flushSave() {   // used when leaving: fire-and-forget, survives page unload
-    if (!dirty) return;
+    if (!dirty && !inFlight) return;
     clearTimeout(saveTimer); saveTimer = null; dirty = false;
     try {
       fetch(`${base}/progress`, { method: "PUT", keepalive: true,
@@ -142,7 +148,7 @@ export async function render(root, params) {
     }
   }
   function resizeCanvas() {
-    const w = Math.max(240, Math.min(canvas.parentElement.clientWidth - 40, 640));
+    const w = Math.max(240, Math.min(canvas.parentElement.clientWidth - 40, window.innerHeight - 140, 640));
     const ndpr = window.devicePixelRatio || 1;
     const nsize = Math.round(w * ndpr);
     if (nsize === size && ndpr === dpr) return;
@@ -262,6 +268,7 @@ export async function render(root, params) {
   }
 
   on(document, "keydown", (e) => {
+    if (e.repeat) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;

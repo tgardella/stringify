@@ -139,7 +139,7 @@ table.stats tfoot td { font-weight: 600; }
 .build-end { text-align: center; padding: 12px 0; font-size: 1.15rem; }
 .build-controls { display: flex; gap: 12px; margin-top: 12px; }
 .build-controls button.big { flex: 1; font-size: 1.5rem; padding: 18px 10px; }
-.build-strip { display: flex; gap: 6px; overflow-x: auto; scroll-behavior: smooth; padding: 4px 0; }
+.build-strip { position: relative; display: flex; gap: 6px; overflow-x: auto; scroll-behavior: smooth; padding: 4px 0; }
 .build-strip .chip { flex: none; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .build-strip .chip.done { opacity: .35; }
 .build-strip .chip.current { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
@@ -152,4 +152,4 @@ table.stats tfoot td { font-weight: 600; }
 .build-drawer .rng { color: var(--muted); font-size: .85rem; }
 .build-drawer .ck { width: 1.2em; color: var(--ok); font-weight: 700; }
 .build-diagram { display: flex; justify-content: center; }
-.build-canvas { max-width: 100%; border-radius: 50%; border: 1px solid var(--border); }
+.build-canvas { flex: none; border-radius: 50%; border: 1px solid var(--border); }
