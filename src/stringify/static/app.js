@@ -92,7 +92,7 @@ async function renderProjects(root) {
     const when = new Date(p.updated);
     const dup = el("button", { class: "small", onclick: async () => {
       dup.disabled = true;
-      try { await api("POST", `/api/projects/${p.id}/duplicate`); renderProjects(root); }
+      try { await api("POST", `/api/projects/${encodeURIComponent(p.id)}/duplicate`); renderProjects(root); }
       catch (err) { alert(err.message); dup.disabled = false; }
     } }, "Duplicate");
     list.append(el("div", { class: "card" },
@@ -120,21 +120,31 @@ const ROUTES = {
 };
 
 let cleanup = null;
+let navToken = 0;
+export const ID_RE = /^[A-Za-z0-9_-]+$/;
 
 async function route() {
   const root = document.getElementById("app");
+  const token = ++navToken;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
   const [path, qs] = location.hash.slice(1).split("?");
   const params = { query: new URLSearchParams(qs || "") };
   const m = path.match(/^\/p\/([^/]+)\/(\w+)$/);
+  const notFound = () => root.replaceChildren(el("h1", {}, "Not found"),
+    el("p", {}, el("a", { href: "#/" }, "Back to projects")));
   try {
     if (m && ROUTES[m[2]]) {
+      const job = params.query.get("job");
+      if (!ID_RE.test(m[1]) || (job !== null && !ID_RE.test(job))) { notFound(); return; }
       params.id = m[1];
-      cleanup = (await ROUTES[m[2]].render(root, params)) || null;
+      const c = (await ROUTES[m[2]].render(root, params)) || null;
+      if (token !== navToken) { if (c) { try { c(); } catch (e) { console.error(e); } } return; }
+      cleanup = c;
     } else {
       await renderProjects(root);
     }
   } catch (err) {
+    if (token !== navToken) return;   // a newer navigation owns the page
     root.replaceChildren(el("p", { class: "error" }, err.message),
       el("p", {}, el("a", { href: "#/" }, "Back to projects")));
   }

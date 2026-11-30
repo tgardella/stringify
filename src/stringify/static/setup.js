@@ -39,11 +39,11 @@ const CONFIRM_TEXT = "You have build progress on this project. Regenerating will
  *  Resolves to {job_id}, or null if the user declined. A running job throws Error with status 409. */
 export async function postGenerate(pid) {
   try {
-    return await api("POST", `/api/projects/${pid}/generate`);
+    return await api("POST", `/api/projects/${encodeURIComponent(pid)}/generate`);
   } catch (err) {
     if (err.status === 409 && err.message === "progress_exists") {
       if (!confirm(CONFIRM_TEXT)) return null;
-      return await api("POST", `/api/projects/${pid}/generate?confirm=true`);
+      return await api("POST", `/api/projects/${encodeURIComponent(pid)}/generate?confirm=true`);
     }
     if (err.status === 409 && err.message === "job_running") {
       const e = new Error("Something is still running for this project. Wait for it to finish and try again.");
@@ -57,8 +57,8 @@ export async function postGenerate(pid) {
 export async function render(root, params) {
   const pid = params.id;
   const [project, inventory] = await Promise.all([
-    api("GET", `/api/projects/${pid}`), api("GET", "/api/inventory")]);
-  const img = await loadImage(`/api/projects/${pid}/image`);
+    api("GET", `/api/projects/${encodeURIComponent(pid)}`), api("GET", "/api/inventory")]);
+  const img = await loadImage(`/api/projects/${encodeURIComponent(pid)}/image`);
 
   const state = {
     name: project.name,
@@ -89,7 +89,7 @@ export async function render(root, params) {
     dirty = false;
     const seq = edits;
     try {
-      const p = await api("PUT", `/api/projects/${pid}`, {
+      const p = await api("PUT", `/api/projects/${encodeURIComponent(pid)}`, {
         name: state.name, crop: state.crop, settings: state.settings, palette: state.palette });
       lastOk = true;
       if (edits === seq) state.crop = { ...p.crop };   // adopt the server's clamped crop only if untouched since
@@ -389,14 +389,14 @@ export async function render(root, params) {
     suggestMsg.className = "hint"; suggestMsg.textContent = "Starting…";
     try {
       if (!(await save())) throw new Error("Fix the problem shown at the top first.");
-      const { job_id } = await api("POST", `/api/projects/${pid}/suggest`, { k });
+      const { job_id } = await api("POST", `/api/projects/${encodeURIComponent(pid)}/suggest`, { k });
       await new Promise((resolve, reject) => {
         let busy = false;   // a slow poll must not overlap the next tick
         const t = setInterval(async () => {
           if (busy) return;
           busy = true;
           try {
-            const j = await api("GET", `/api/jobs/${job_id}`);
+            const j = await api("GET", `/api/jobs/${encodeURIComponent(job_id)}`);
             if (!alive) { clearInterval(t); timers.delete(t); resolve(); return; }
             if (j.state === "done") {
               clearInterval(t); timers.delete(t);

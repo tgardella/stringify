@@ -17,7 +17,7 @@ export async function render(root, params) {
   const backToSetup = () => el("a", { class: "btn", href: `#/p/${pid}/setup` }, "Back to setup");
 
   async function getResult() {
-    try { return await api("GET", `/api/projects/${pid}/result`); }
+    try { return await api("GET", `/api/projects/${encodeURIComponent(pid)}/result`); }
     catch (err) { if (err.status === 404) return null; throw err; }
   }
 
@@ -29,26 +29,27 @@ export async function render(root, params) {
     const live = el("img", { class: "live-img hidden", alt: "Live preview of the plan so far" });
     const cancelBtn = el("button", { type: "button", class: "danger", onclick: async () => {
       cancelBtn.disabled = true;
-      try { await api("POST", `/api/jobs/${id}/cancel`); } catch (err) { msg.textContent = err.message; }
+      try { await api("POST", `/api/jobs/${encodeURIComponent(id)}/cancel`); } catch (err) { msg.textContent = err.message; }
     } }, "Cancel");
     root.replaceChildren(el("h1", {}, "Generating your plan"),
       el("p", { class: "lead" }, "This can take a few minutes. The picture below sharpens as lines are added."),
       el("section", { class: "panel" }, progress, msg, live, el("div", { class: "btn-row" }, cancelBtn)));
 
-    let busy = false, framing = false;
+    let busy = false, framing = false, fails = 0;
     const refreshFrame = () => {
       if (framing) return;
       framing = true;
       const probe = new Image();       // swap only once loaded, so a 404 never shows a broken image
       probe.onload = () => { framing = false; if (alive) { live.src = probe.src; live.classList.remove("hidden"); } };
       probe.onerror = () => { framing = false; };
-      probe.src = `/api/jobs/${id}/preview.png?t=${Date.now()}`;
+      probe.src = `/api/jobs/${encodeURIComponent(id)}/preview.png?t=${Date.now()}`;
     };
     const tick = async () => {
       if (busy || !alive) return;
       busy = true;
       try {
-        const j = await api("GET", `/api/jobs/${id}`);
+        const j = await api("GET", `/api/jobs/${encodeURIComponent(id)}`);
+        fails = 0;
         if (!alive) return;
         if (j.state === "running" || j.state === "queued") {
           const pct = j.total ? Math.min(100, (100 * j.done) / j.total) : 0;
@@ -60,16 +61,31 @@ export async function render(root, params) {
           return;
         }
         stopTimers();
-        if (j.state === "done") await showResult();
+        if (j.state === "done") await fallback();
         else if (j.state === "cancelled") await showStopped("Generation was cancelled.", false);
         else await showStopped(j.message || "Generation failed.", true);
       } catch (err) {
-        if (alive) msg.textContent = err.message;
+        if (!alive) return;
+        if (err.status === 404) {          // job is gone (server restarted or stale link)
+          stopTimers();
+          await fallback();
+        } else if (++fails >= 5) {
+          stopTimers();
+          showFatal(err.message);
+        } else msg.textContent = err.message;
       } finally { busy = false; }
     };
     const t = setInterval(tick, 1000);
     timers.add(t);
     tick();
+  }
+
+  function showFatal(text) {
+    root.replaceChildren(el("h1", {}, "Something went wrong"), el("p", { class: "error" }, text),
+      el("div", { class: "btn-row" }, backToSetup()));
+  }
+  async function fallback() {
+    try { await showResult(); } catch (err) { if (alive) showFatal(err.message); }
   }
 
   async function showStopped(text, isError) {
@@ -83,7 +99,7 @@ export async function render(root, params) {
 
   // ---- result ----------------------------------------------------------
   async function showResult(known) {
-    const [result, project] = await Promise.all([known || getResult(), api("GET", `/api/projects/${pid}`)]);
+    const [result, project] = await Promise.all([known || getResult(), api("GET", `/api/projects/${encodeURIComponent(pid)}`)]);
     if (!alive) return;
     if (!result) {
       root.replaceChildren(el("h1", {}, "No result yet"),
@@ -93,9 +109,9 @@ export async function render(root, params) {
     }
     const bust = Date.now();
     const compare = el("section", { class: "panel compare" },
-      el("figure", {}, el("img", { src: `/api/projects/${pid}/target.png?t=${bust}`, alt: "Your photo as the optimizer sees it" }),
+      el("figure", {}, el("img", { src: `/api/projects/${encodeURIComponent(pid)}/target.png?t=${bust}`, alt: "Your photo as the optimizer sees it" }),
         el("figcaption", {}, "Your photo (as the optimizer sees it)")),
-      el("figure", {}, el("img", { src: `/api/projects/${pid}/preview.png?t=${bust}`, alt: "Simulated finished piece" }),
+      el("figure", {}, el("img", { src: `/api/projects/${encodeURIComponent(pid)}/preview.png?t=${bust}`, alt: "Simulated finished piece" }),
         el("figcaption", {}, "Finished piece from a distance")));
 
     const zoomPanel = buildZoom(bust);
@@ -116,18 +132,18 @@ export async function render(root, params) {
       const tweak = el("a", { class: "btn", href: `#/p/${pid}/setup` }, "Tweak settings");
       let tail;
       if (approved) {
-        tail = [el("a", { class: "btn", href: `/api/projects/${pid}/instructions.txt`, download: "" }, "Download instructions (.txt)"),
+        tail = [el("a", { class: "btn", href: `/api/projects/${encodeURIComponent(pid)}/instructions.txt`, download: "" }, "Download instructions (.txt)"),
           el("a", { class: "btn primary", href: `#/p/${pid}/build` }, "Start building")];
       } else {
         const approve = el("button", { type: "button", class: "primary", onclick: async () => {
           approve.disabled = true; msg.textContent = "";
-          try { await api("POST", `/api/projects/${pid}/approve`); approved = true; if (alive) drawActions(); }
+          try { await api("POST", `/api/projects/${encodeURIComponent(pid)}/approve`); approved = true; if (alive) drawActions(); }
           catch (err) { msg.textContent = err.message; approve.disabled = false; }
         } }, "Approve");
         tail = [approve];
       }
       actions.replaceChildren(el("div", { class: "btn-row", style: "margin-top:0" }, tweak, regen, ...tail, msg),
-        approved ? null : el("p", { class: "hint" }, "Approving locks in this plan and lets you download the instructions and start building."));
+        approved ? null : el("p", { class: "hint" }, "Approving saves the instructions file for this plan. You can still tweak and regenerate later."));
     }
     drawActions();
 
@@ -196,7 +212,7 @@ export async function render(root, params) {
       img.onload = () => { status.textContent = ""; fitView(); };
       img.onerror = () => { status.className = "error"; status.textContent = "Could not load the close-up."; };
       view.append(img);
-      img.src = `/api/projects/${pid}/preview.png?hires=1&t=${bust}`;
+      img.src = `/api/projects/${encodeURIComponent(pid)}/preview.png?hires=1&t=${bust}`;
     }
     on(details, "toggle", () => { if (details.open && !started) load(); });
 
@@ -222,12 +238,12 @@ export async function render(root, params) {
   }
 
   // ---- entry -----------------------------------------------------------
-  if (jobId) showJob(jobId);
-  else await showResult();
-
-  return () => {
+  const cleanup = () => {
     alive = false;
     stopTimers();
     for (const [t, type, fn, opts] of listeners) t.removeEventListener(type, fn, opts);
   };
+  if (jobId) showJob(jobId);
+  else fallback();
+  return cleanup;
 }
