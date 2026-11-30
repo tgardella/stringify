@@ -45,7 +45,7 @@ The same **Review plan** and **Build** buttons are at the top of the setup scree
 - **Minimum pin skip** (under advanced settings) - the smallest jump allowed between pins. Raising it avoids short, boring lines along the edge. 0 = auto.
 - **Cell size** (advanced) - resolution of the internal simulation in mm. Smaller is more accurate but slower.
 - **Lookahead** (advanced) - how many lines ahead it considers when picking each line. Higher can look better but is slower.
-- **Brightness / Contrast / Gamma** (Image adjustments) - adjust the photo before it is turned into thread. Try more contrast for flat photos.
+- **Brightness / Contrast / Gamma** (Image adjustments) - adjust the photo before it is turned into thread. The photo and a round preview update live as you drag, and "Reset adjustments" puts them back. Try more contrast for flat photos.
 
 ## Where your data lives
 

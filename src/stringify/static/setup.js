@@ -150,13 +150,45 @@ export async function render(root, params) {
     c.cy = Math.min(Math.max(c.cy, c.r), img.naturalHeight - c.r);
   }
 
+  // Live image adjustments: the same math as imageprep.adjust (contrast around
+  // 0.5, then brightness, clip, then gamma), applied per channel via a lookup table.
+  const adjCache = { key: "", canvas: document.createElement("canvas") };
+  function adjustLUT(b, c, g) {
+    const lut = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) {
+      const x = Math.min(1, Math.max(0, (v / 255 - 0.5) * c + 0.5 + b));
+      lut[v] = Math.round(Math.pow(x, g) * 255);
+    }
+    return lut;
+  }
+  function adjustedImage(w, h) {
+    const st = state.settings;
+    const b = +st.brightness || 0, c = +st.contrast || 1, g = +st.gamma || 1;
+    if (b === 0 && c === 1 && g === 1) return img;
+    const key = `${w}x${h}|${b}|${c}|${g}`;
+    if (adjCache.key !== key) {
+      const ac = adjCache.canvas;
+      ac.width = w; ac.height = h;
+      const actx = ac.getContext("2d", { willReadFrequently: true });
+      actx.drawImage(img, 0, 0, w, h);
+      const data = actx.getImageData(0, 0, w, h);
+      const px = data.data, lut = adjustLUT(b, c, g);
+      for (let i = 0; i < px.length; i += 4) {
+        px[i] = lut[px[i]]; px[i + 1] = lut[px[i + 1]]; px[i + 2] = lut[px[i + 2]];
+      }
+      actx.putImageData(data, 0, 0);
+      adjCache.key = key;
+    }
+    return adjCache.canvas;
+  }
+
   function drawCropper() {
     if (!canvas.width) return;
     const s = scale(), c = state.crop;
     const cx = c.cx * s, cy = c.cy * s, r = c.r * s;
     const dpr = window.devicePixelRatio || 1;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(adjustedImage(canvas.width, canvas.height), 0, 0, canvas.width, canvas.height);
     // darken outside the circle
     ctx.save();
     ctx.fillStyle = "rgba(0,0,0,0.6)";
@@ -189,7 +221,7 @@ export async function render(root, params) {
     // resize handle on the right edge
     ctx.fillStyle = "#ffffff";
     ctx.strokeStyle = "#2f6f6a"; ctx.lineWidth = 3 * dpr;
-    ctx.beginPath(); ctx.arc(cx + r, cy, HANDLE_R * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + r, cy, HANDLE_R * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();    drawAdjThumb();
   }
 
   // pointer position in image pixels
@@ -255,20 +287,38 @@ export async function render(root, params) {
   function boardToggle() {
     const mk = (val, text) => el("label", {},
       el("input", { type: "radio", name: "board", value: val, checked: state.settings.board === val,
-        onchange: () => { state.settings.board = val; scheduleSave(); } }), text);
+        onchange: () => { state.settings.board = val; drawCropper(); scheduleSave(); } }), text);
     return el("div", { class: "field" },
       el("span", { class: "lbl" }, "Board background"),
       el("div", { class: "toggle" }, mk("black", "Black"), mk("white", "White")),
       el("div", { class: "help" }, "The color of the board under the thread. Light threads need a black board."));
   }
+  const sliderInputs = [];
+  // Small circular preview of the framed photo with the current adjustments.
+  const adjThumb = el("canvas", { class: "adj-thumb", width: 440, height: 440, "aria-label": "Preview of the framed photo with adjustments" });
+  function drawAdjThumb() {
+    if (!canvas.width) return;
+    const t = adjThumb.getContext("2d"), S = adjThumb.width, c = state.crop;
+    const src = adjustedImage(canvas.width, canvas.height), s = scale();
+    t.clearRect(0, 0, S, S);
+    t.save();
+    t.beginPath(); t.arc(S / 2, S / 2, S / 2 - 1, 0, Math.PI * 2); t.clip();
+    t.fillStyle = state.settings.board === "black" ? "#000" : "#fff";
+    t.fillRect(0, 0, S, S);
+    t.drawImage(src, (c.cx - c.r) * s, (c.cy - c.r) * s, 2 * c.r * s, 2 * c.r * s, 0, 0, S, S);
+    t.restore();
+  }
+  function redrawAdjusted() { drawCropper(); }
   function sliderField(f) {
     const out = el("output", {}, fmt(state.settings[f.key]));
     const input = el("input", { type: "range", min: f.min, max: f.max, step: f.step, value: state.settings[f.key] });
     input.addEventListener("input", () => {
       state.settings[f.key] = parseFloat(input.value);
       out.textContent = fmt(state.settings[f.key]);
+      redrawAdjusted();
       scheduleSave();
     });
+    sliderInputs.push({ f, input, out });
     return el("div", { class: "field wide" },
       el("span", { class: "lbl" }, f.label),
       el("div", { class: "slider-row" }, input, out),
@@ -282,8 +332,17 @@ export async function render(root, params) {
       boardToggle(), ...BASIC_FIELDS.slice(2).map(numberField)));
   const adjust = el("section", { class: "panel" },
     el("h2", {}, "Image adjustments"),
-    el("p", { class: "hint" }, "Tweak how the photo is read before the plan is made."),
-    el("div", { class: "fields" }, ...SLIDERS.map(sliderField)));
+    el("p", { class: "hint" }, "Tweak how the photo is read before the plan is made. The preview and the photo above update as you drag."),
+    el("div", { class: "adj-layout" },
+      el("div", { class: "fields" }, ...SLIDERS.map(sliderField),
+        el("button", { type: "button", onclick: () => {
+          for (const { f, input, out } of sliderInputs) {
+            const v = DEFAULTS[f.key];
+            state.settings[f.key] = v; input.value = v; out.textContent = fmt(v);
+          }
+          redrawAdjusted(); scheduleSave();
+        } }, "Reset adjustments")),
+      adjThumb));
   const advanced = el("details", { class: "panel" },
     el("summary", {}, "Advanced"),
     el("div", { class: "fields" }, ...ADVANCED_FIELDS.map(numberField)));

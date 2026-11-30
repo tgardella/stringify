@@ -153,3 +153,8 @@ table.stats tfoot td { font-weight: 600; }
 .build-drawer .ck { width: 1.2em; color: var(--ok); font-weight: 700; }
 .build-diagram { display: flex; justify-content: center; }
 .build-canvas { flex: none; border-radius: 50%; border: 1px solid var(--border); }
+
+/* live image-adjustment preview */
+.adj-layout { display: grid; grid-template-columns: 1fr 220px; gap: 20px; align-items: start; }
+.adj-thumb { width: 220px; height: 220px; border-radius: 50%; border: 1px solid var(--border); }
+@media (max-width: 640px) { .adj-layout { grid-template-columns: 1fr; } .adj-thumb { justify-self: center; } }
