@@ -1,0 +1,175 @@
+import io
+import time
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from stringify.server import create_app
+from stringify.storage import Store
+
+SMALL = {"diameter_mm": 120, "cell_mm": 2, "num_pins": 60, "target_lines": 150, "chunk_size": 20}
+
+
+def png_bytes():
+    rng = np.random.default_rng(0)
+    arr = (rng.random((120, 120, 3)) * 255).astype("uint8")
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, "PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(tmp_path)
+
+
+@pytest.fixture
+def client(store):
+    return TestClient(create_app(store))
+
+
+@pytest.fixture
+def pid(client):
+    r = client.post("/api/projects", files={"file": ("a.png", png_bytes(), "image/png")},
+                    data={"name": "Test"})
+    assert r.status_code == 200
+    pid = r.json()["id"]
+    r = client.put(f"/api/projects/{pid}", json={"settings": SMALL})
+    assert r.status_code == 200
+    return pid
+
+
+def wait(client, job_id, timeout=120):
+    end = time.time() + timeout
+    while time.time() < end:
+        j = client.get(f"/api/jobs/{job_id}").json()
+        if j["state"] not in ("running", "queued"):
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job timeout")
+
+
+def run_generate(client, pid, confirm=False):
+    r = client.post(f"/api/projects/{pid}/generate?confirm={'true' if confirm else 'false'}")
+    assert r.status_code == 200, r.text
+    return wait(client, r.json()["job_id"])
+
+
+def test_static_index(client):
+    r = client.get("/")
+    assert r.status_code == 200 and 'id="app"' in r.text
+
+
+def test_inventory_roundtrip(client):
+    inv = client.get("/api/inventory").json()
+    assert inv[0]["name"] == "Black"
+    r = client.put("/api/inventory", json=[{"name": "X", "hex": "#112233"}])
+    assert r.status_code == 200
+    assert client.get("/api/inventory").json() == [{"name": "X", "hex": "#112233"}]
+    assert client.put("/api/inventory", json=[{"name": "X", "hex": "nope"}]).status_code == 400
+
+
+def test_project_crud_duplicate_image(client, pid):
+    assert client.get("/api/projects").json()[0]["id"] == pid
+    assert client.get("/api/projects/nope").status_code == 404
+    r = client.post(f"/api/projects/{pid}/duplicate")
+    assert r.status_code == 200 and r.json()["id"] != pid
+    r = client.get(f"/api/projects/{pid}/image")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert Image.open(io.BytesIO(r.content)).size == (120, 120)
+    assert client.get("/api/projects/nope/image").status_code == 404
+
+
+def test_put_clamps_crop_and_validates(client, pid):
+    r = client.put(f"/api/projects/{pid}", json={"crop": {"cx": 500, "cy": -5, "r": 900}})
+    assert r.status_code == 200
+    c = r.json()["crop"]
+    assert c["r"] == 60 and c["cx"] == 60 and c["cy"] == 60
+
+
+def test_invalid_settings_400(client, pid):
+    before = client.get(f"/api/projects/{pid}").json()["settings"]
+    assert client.put(f"/api/projects/{pid}", json={"settings": {"num_pins": 2}}).status_code == 400
+    r = client.put(f"/api/projects/{pid}", json={"settings": {"num_pins": "abc"}})
+    assert r.status_code == 400 and r.json()["detail"]
+    assert client.put(f"/api/projects/{pid}", json={"palette": [{"name": "a", "hex": "zz"}]}).status_code == 400
+    assert client.put(f"/api/projects/{pid}", json={"bogus": 1}).status_code == 400
+    assert client.get(f"/api/projects/{pid}").json()["settings"] == before
+
+
+def test_generate_flow_and_outputs(client, pid):
+    assert client.get(f"/api/projects/{pid}/result").status_code == 404
+    assert client.get(f"/api/projects/{pid}/preview.png").status_code == 404
+    assert client.post(f"/api/projects/{pid}/approve").status_code == 400
+    t = client.get(f"/api/projects/{pid}/target.png")
+    assert t.status_code == 200 and Image.open(io.BytesIO(t.content)).size[0] >= 600
+    j = run_generate(client, pid)
+    assert j["state"] == "done", j
+    assert j["done"] == j["total"] or j["done"] > 0
+    res = client.get(f"/api/projects/{pid}/result").json()
+    assert res["chunks"] and res["total_lines"] > 0 and res["num_chunks"] == len(res["chunks"])
+    assert len(res["thread_lengths_m"]) == len(res["palette"]) == len(res["lines_per_color"])
+    assert client.get(f"/api/projects/{pid}/preview.png").headers["content-type"] == "image/png"
+    assert client.get(f"/api/projects/{pid}/preview.png?hires=1").status_code == 200
+    assert client.post(f"/api/projects/{pid}/approve").status_code == 200
+    assert client.get(f"/api/projects/{pid}").json()["approved"] is True
+    txt = client.get(f"/api/projects/{pid}/instructions.txt")
+    assert txt.status_code == 200 and "Chunk 1" in txt.text
+
+
+def test_job_preview_and_missing_job(client, pid):
+    j = run_generate(client, pid)
+    r = client.get(f"/api/jobs/{j['id']}/preview.png")
+    assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size[0] >= 600
+    assert client.get("/api/jobs/zzz").status_code == 404
+    assert client.post("/api/jobs/zzz/cancel").status_code == 404
+
+
+def test_progress_conflict_and_confirm(client, pid):
+    assert client.get(f"/api/projects/{pid}/progress").json() == {"chunk": 0, "step": 0}
+    assert client.put(f"/api/projects/{pid}/progress", json={"chunk": 2, "step": 3}).status_code == 200
+    r = client.post(f"/api/projects/{pid}/generate?confirm=false")
+    assert r.status_code == 409 and r.json()["detail"] == "progress_exists"
+    r = client.post(f"/api/projects/{pid}/generate?confirm=true")
+    assert r.status_code == 200
+    wait(client, r.json()["job_id"])
+    assert client.get(f"/api/projects/{pid}/progress").json() == {"chunk": 0, "step": 0}
+
+
+def test_progress_validation_and_persistence(client, store, pid):
+    assert client.put(f"/api/projects/{pid}/progress", json={"chunk": -1, "step": 0}).status_code == 400
+    assert client.put(f"/api/projects/{pid}/progress", json={"chunk": "a", "step": 0}).status_code == 400
+    assert client.put(f"/api/projects/{pid}/progress", json={"chunk": 1}).status_code == 400
+    client.put(f"/api/projects/{pid}/progress", json={"chunk": 4, "step": 7})
+    c2 = TestClient(create_app(store))
+    assert c2.get(f"/api/projects/{pid}/progress").json() == {"chunk": 4, "step": 7}
+
+
+def test_cancel_does_not_save(client, pid):
+    client.put(f"/api/projects/{pid}", json={"settings": {"target_lines": 100000, "chunk_size": 100}})
+    r = client.post(f"/api/projects/{pid}/generate")
+    jid = r.json()["job_id"]
+    assert client.post(f"/api/projects/{pid}/generate").status_code == 409
+    assert client.post(f"/api/jobs/{jid}/cancel").status_code == 200
+    j = wait(client, jid)
+    assert j["state"] == "cancelled"
+    assert client.get(f"/api/projects/{pid}/result").status_code == 404
+
+
+def test_generate_error_state(client, pid):
+    # palette emptied via direct store-incompatible route: empty palette => job error
+    client.put(f"/api/projects/{pid}", json={"palette": []})
+    r = client.post(f"/api/projects/{pid}/generate")
+    j = wait(client, r.json()["job_id"])
+    assert j["state"] == "error" and j["message"]
+
+
+def test_suggest_job(client, pid):
+    r = client.post(f"/api/projects/{pid}/suggest", json={"k": 2})
+    assert r.status_code == 200
+    j = wait(client, r.json()["job_id"])
+    assert j["state"] == "done", j
+    assert 1 <= len(j["palette"]) <= 2 and {"name", "hex"} <= set(j["palette"][0])
+    assert j["total"] > 0
