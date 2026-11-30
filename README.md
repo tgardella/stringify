@@ -14,27 +14,27 @@ You give it a photo, choose a few thread colors, and it works out the exact orde
 
 ## The workflow
 
-1. **New project.** Pick a photo and give it a name.
-2. **Crop.** Drag and resize the circle over the part of the photo you want on the board.
-3. **Settings.** Board size, pins, thread, and so on (see below). The defaults are a good start.
-4. **Colors.** Pick colors from your thread inventory, or press **Suggest** and let it propose a palette from the photo.
-5. **Generate.** It takes several seconds to a minute or so. You can cancel any time.
+1. **New project.** Pick a photo, give it a name and press **Create project**.
+2. **Frame your photo.** Drag and resize the circle over the part of the photo you want on the board.
+3. **Board and thread.** Board diameter, pins, thread, and so on (see below). The defaults are a good start.
+4. **Thread colors.** Pick colors from your thread inventory, or press **Suggest colors** and let it propose a palette from the photo.
+5. **Generate plan.** It takes several seconds to a minute or so. You can cancel any time.
 6. **Review.** Look at the preview next to the target. Change settings and generate again until you like it.
-7. **Approve.** Saves the final plan and writes the instructions file.
-8. **Build mode.** Walks you through the winding one pin at a time and remembers where you stopped.
+7. **Approve.** Saves the final plan and writes the instructions file (**Download instructions (.txt)** then appears).
+8. **Start building** (Build mode). Walks you through the winding one pin at a time and remembers where you stopped.
 
 ## Settings, in plain language
 
-- **Diameter** - width of the round board in mm.
+- **Board diameter** - width of the round board in mm.
 - **Pins** - number of pins around the edge. More pins means finer detail but more winding.
-- **Board color** - the color of the board behind the thread (white, black, ...). Light areas of the photo are left as bare board when it is white.
+- **Board background** - the color of the board behind the thread (white, black, ...). Light areas of the photo are left as bare board when it is white.
 - **Thread width** - how thick the thread looks, in mm. Rough guide: T135 / Tex 135 is about 0.41 mm; size 277 / Tex 270 is about 0.58 mm (estimate; measure yours if you can).
 - **Total lines** - the *maximum* number of lines. It may stop earlier if more lines would not improve the picture.
 - **Lines per color turn** - how many lines of one color are wound before switching to the next color.
-- **Min pin skip** - the smallest jump allowed between pins. Raising it avoids short, boring lines along the edge.
-- **Cell size** - resolution of the internal simulation in mm. Smaller is more accurate but slower.
-- **Lookahead** - how many lines ahead it considers when picking each line. Higher can look better but is slower.
-- **Brightness / contrast / gamma** - adjust the photo before it is turned into thread. Try more contrast for flat photos.
+- **Minimum pin skip** (under advanced settings) - the smallest jump allowed between pins. Raising it avoids short, boring lines along the edge. 0 = auto.
+- **Cell size** (advanced) - resolution of the internal simulation in mm. Smaller is more accurate but slower.
+- **Lookahead** (advanced) - how many lines ahead it considers when picking each line. Higher can look better but is slower.
+- **Brightness / Contrast / Gamma** (Image adjustments) - adjust the photo before it is turned into thread. Try more contrast for flat photos.
 
 ## Where your data lives
 
@@ -77,7 +77,7 @@ Tests: `.venv/bin/pytest`
 
 ## Speed
 
-A 2000-line, 3-color piece (288 pins, 500 mm board, 1600x1200 photo) took about 11 seconds on this Mac (including the first-run warm-up). The test piece used 840 black, 840 red and 320 yellow lines.
+A 2000-line, 3-color piece (288 pins, 500 mm board, 1600x1200 photo) took about 11 seconds on the Mac it was built on (including the first-run warm-up). Timing varies by machine and settings. The test piece used 840 black, 840 red and 320 yellow lines.
 
 ## Troubleshooting
 

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -10,6 +12,17 @@ import uvicorn
 
 from .server import create_app
 from .storage import Store
+
+
+def _open_when_ready(port: int, url: str) -> None:
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                break
+        except OSError:
+            time.sleep(0.2)
+    webbrowser.open(url)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -21,7 +34,7 @@ def main(argv: list[str] | None = None) -> None:
     app = create_app(Store(args.home))
     url = f"http://127.0.0.1:{args.port}/"
     if not args.no_browser:
-        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+        threading.Thread(target=_open_when_ready, args=(args.port, url), daemon=True).start()
     print(f"Stringify is serving {url}")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
