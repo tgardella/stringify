@@ -126,7 +126,10 @@ export async function render(root, params) {
         try {
           const res = await postGenerate(pid);
           if (res) navigate(`#/p/${pid}/review?job=${res.job_id}`);
-        } catch (err) { msg.textContent = err.message; }
+        } catch (err) {
+          if (err.code === "job_running" && err.activeJobId) { navigate(`#/p/${pid}/review?job=${encodeURIComponent(err.activeJobId)}`); return; }
+          msg.textContent = err.message;
+        }
         regen.disabled = false;
       } }, "Regenerate");
       const tweak = el("a", { class: "btn", href: `#/p/${pid}/setup` }, "Tweak settings");
@@ -169,8 +172,13 @@ export async function render(root, params) {
         el("td", { class: "num" }, result.total_lines ?? lpc.reduce((a, b) => a + b, 0)),
         el("td", { class: "num" }, totalLen.toFixed(1)))));
     const total = result.total_lines ?? lpc.reduce((a, b) => a + b, 0);
+    // count real color changes between consecutive non-empty chunks (robust for older results
+    // where two adjacent chunks could share a color)
+    const nonEmpty = (result.chunks || []).filter((c) => c.pins.length >= 2);
+    let switches = 0;
+    for (let i = 1; i < nonEmpty.length; i++) if (nonEmpty[i].color_index !== nonEmpty[i - 1].color_index) switches++;
     return el("section", { class: "panel" }, el("h2", {}, "Thread you will need"), table,
-      el("p", {}, `${chunks} chunks, so ${Math.max(0, chunks - 1)} color switches while building.`),
+      el("p", {}, `${chunks} chunks, so ${switches} color ${switches === 1 ? "switch" : "switches"} while building.`),
       result.stopped_early
         ? el("p", { class: "notice" }, `Stopped at ${total} lines — adding more lines wasn't improving the picture.`) : null);
   }

@@ -199,7 +199,11 @@ def generate(
                 line_done()
 
         if chunk is not None and chunk.num_lines() > 0:
-            chunks.append(chunk)
+            if chunks and chunks[-1].color_index == c:
+                # same color won again: extend the previous chunk (it ended at pos[c])
+                chunks[-1].pins.extend(chunk.pins[1:])
+            else:
+                chunks.append(chunk)
             exhausted.clear()
         else:
             exhausted.add(c)

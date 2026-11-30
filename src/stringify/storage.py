@@ -14,7 +14,7 @@ from .config import Crop, Settings, ThreadColor
 from .engine import Result
 from .imageprep import load_image
 from .instructions import format_text
-from .render import render_result
+from .render import hires_cell_mm, render_result
 
 _SEED = [
     ("Black", "#000000"), ("White", "#FFFFFF"), ("Red", "#D7262E"),
@@ -23,6 +23,7 @@ _SEED = [
 ]
 _ID_RE = re.compile(r"^[a-z0-9-]+$")
 _PATCH_KEYS = {"name", "crop", "settings", "palette", "approved"}
+_EXPORTS = ("instructions.txt", "preview.png", "preview_hires.png")
 
 
 def _now() -> str:
@@ -156,14 +157,46 @@ class Store:
         raise KeyError(pid)
 
     # result
-    def save_result(self, pid: str, result: Result) -> None:
+    def save_result(self, pid: str, result: Result, crop: Crop | None = None) -> None:
+        """Store a new result (with the crop it was made from) and drop the old plan's exports."""
         d = self._dir(pid)
-        _write_json(d / "result.json", result.to_dict())
+        data = result.to_dict()
+        if crop is not None:
+            data["crop"] = {"cx": crop.cx, "cy": crop.cy, "r": crop.r}
+        _write_json(d / "result.json", data)
+        for name in _EXPORTS:
+            (d / name).unlink(missing_ok=True)
         self.update_project(pid, {"approved": False})
+
+    def has_result(self, pid: str) -> bool:
+        return (self._dir(pid) / "result.json").exists()
 
     def load_result(self, pid: str) -> Result | None:
         f = self._dir(pid) / "result.json"
         return Result.from_dict(_read_json(f)) if f.exists() else None
+
+    def load_result_crop(self, pid: str) -> Crop | None:
+        """The crop the current result was generated from (None if no result or an older file)."""
+        f = self._dir(pid) / "result.json"
+        if not f.exists():
+            return None
+        c = _read_json(f).get("crop")
+        try:
+            return Crop(float(c["cx"]), float(c["cy"]), float(c["r"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def build_done(self, pid: str) -> bool:
+        """True when saved build progress is at (or past) the end of the plan."""
+        result = self.load_result(pid)
+        if result is None:
+            return False
+        counts = [ch.num_lines() for ch in result.chunks if ch.num_lines() > 0]
+        if not counts:
+            return False
+        p = self.load_progress(pid)
+        last = len(counts) - 1
+        return p["chunk"] > last or (p["chunk"] == last and p["step"] >= counts[last])
 
     # progress
     def load_progress(self, pid: str) -> dict:
@@ -193,5 +226,5 @@ class Store:
         name = self.get_project(pid)["name"]
         (d / "instructions.txt").write_text(format_text(result, name), encoding="utf-8")
         render_result(result).save(d / "preview.png")
-        render_result(result, cell_mm=0.25).save(d / "preview_hires.png")
+        render_result(result, cell_mm=hires_cell_mm(result.settings)).save(d / "preview_hires.png")
         self.update_project(pid, {"approved": True})

@@ -48,6 +48,23 @@ export function el(tag, attrs = {}, ...children) {
 
 export function navigate(hash) { location.hash = hash; }
 
+/** Review / Build links for a project, from the status fields the server adds
+ *  (has_result, active_job_id, approved, has_progress, build_done). */
+export function planLinks(p) {
+  const out = [];
+  if (p.active_job_id) {
+    out.push(el("a", { class: "btn", href: `#/p/${p.id}/review?job=${encodeURIComponent(p.active_job_id)}` }, "Review plan"));
+  } else if (p.has_result) {
+    out.push(el("a", { class: "btn", href: `#/p/${p.id}/review` }, "Review plan"));
+  }
+  if (p.has_progress) {
+    out.push(el("a", { class: "btn", href: `#/p/${p.id}/build` }, p.build_done ? "Build (done)" : "Resume building"));
+  } else if (p.approved && p.has_result) {
+    out.push(el("a", { class: "btn", href: `#/p/${p.id}/build` }, "Build"));
+  }
+  return out;
+}
+
 // ---- projects list ---------------------------------------------------------
 
 async function renderProjects(root) {
@@ -101,7 +118,7 @@ async function renderProjects(root) {
       el("div", { class: "meta" }, "Updated ", isNaN(when) ? p.updated : when.toLocaleString()),
       el("div", { class: "actions" },
         el("a", { class: "btn primary", href: `#/p/${p.id}/setup` }, "Open"),
-        p.has_progress ? el("a", { class: "btn", href: `#/p/${p.id}/build` }, "Resume building") : null,
+        ...planLinks(p),
         dup)));
   }
 }

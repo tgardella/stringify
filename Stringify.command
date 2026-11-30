@@ -11,8 +11,8 @@ pause() {
 }
 
 # Something already on the port?
-if curl -s -o /dev/null "$URL"; then
-  if curl -sf -o /dev/null "${URL}api/inventory"; then
+if curl -s --max-time 2 -o /dev/null "$URL"; then
+  if curl -sf --max-time 2 -o /dev/null "${URL}api/inventory"; then
     open "$URL"   # Stringify is already running
     exit 0
   fi

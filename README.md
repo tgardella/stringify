@@ -23,11 +23,22 @@ You give it a photo, choose a few thread colors, and it works out the exact orde
 7. **Approve.** Saves the final plan and writes the instructions file (**Download instructions (.txt)** then appears).
 8. **Start building** (Build mode). Walks you through the winding one pin at a time and remembers where you stopped.
 
+## Coming back later
+
+Each project on the **Your projects** list has buttons to pick up where you were:
+
+- **Open** - the setup screen (photo, settings, colors).
+- **Review plan** - the last generated plan, with the preview, thread totals, **Approve** and **Download instructions (.txt)**. If a plan is still being generated, it shows the progress instead.
+- **Build** - appears once the plan is approved; starts Build mode.
+- **Resume building** - continues Build mode where you stopped. When you have reached the end it reads **Build (done)**.
+
+The same **Review plan** and **Build** buttons are at the top of the setup screen.
+
 ## Settings, in plain language
 
 - **Board diameter** - width of the round board in mm.
 - **Pins** - number of pins around the edge. More pins means finer detail but more winding.
-- **Board background** - the color of the board behind the thread (white, black, ...). Light areas of the photo are left as bare board when it is white.
+- **Board background** - the color of the board behind the thread: white or black. Light areas of the photo are left as bare board when it is white (dark areas when it is black).
 - **Thread width** - how thick the thread looks, in mm. Rough guide: T135 / Tex 135 is about 0.41 mm; size 277 / Tex 270 is about 0.58 mm (estimate; measure yours if you can).
 - **Total lines** - the *maximum* number of lines. It may stop earlier if more lines would not improve the picture.
 - **Lines per color turn** - how many lines of one color are wound before switching to the next color.
@@ -42,22 +53,28 @@ In a folder called `Stringify` in your home folder (`~/Stringify`): projects, yo
 
 ## The instructions file
 
-Approving a project writes `instructions.txt` (you can also download it from the app). It lists the colors with line counts and rough thread lengths, then the pins to visit, in chunks. Pin 1 is at the top, counting clockwise. Example:
+Approving a project writes `instructions.txt` (you can also download it from the app). It lists the colors with line counts and rough thread lengths, then the pins to visit, in chunks. Pin 1 is at the top, counting clockwise. A (very short) example:
 
 ```
-Stringify - My Project
+Stringify — My Project
 Board: 500 mm, 288 pins (pin 1 at top, clockwise), White background
+Thread width: 0.41 mm
 Colors:
-  Black (#000000): 840 lines, ~290.0 m
-  Red (#CC0000): 840 lines, ~404.7 m
-Total: 2000 lines in 34 chunks
+  Black (#000000): 2 lines, ~1.0 m
+  Red (#CC0000): 6 lines, ~3.0 m
+Total: 8 lines in 3 chunks
 
-Chunk 1 - Red (lines 1-60, start at pin 62)
-62 > 224 > 59 > 220 > 56 > ...
-Chunk 2 - Black (lines 61-120, start at pin 7)
+Chunk 1 — Red (lines 1–4, start at pin 62)
+62 > 224 > 59 > 220 > 56
+Chunk 2 — Black (lines 5–6, start at pin 7)
+7 > 150 > 9
+Chunk 3 — Red (lines 7–8, continue from pin 56)
+56 > 200 > 40
 ```
 
-When a color comes back later, the chunk says "continue from" the pin where that thread left off - you do not cut the thread, just carry on.
+A real plan has hundreds of lines per color and many chunks. When a color comes back later, the chunk says "continue from" the pin where that thread left off - you do not cut the thread, just carry on. Two chunks in a row are always different colors.
+
+Regenerating a plan clears its approval and deletes the old instructions file, so you can never download instructions for a plan that is no longer the current one. Approve again to write a new one.
 
 ## How it works
 
@@ -82,7 +99,7 @@ A 2000-line, 3-color piece (288 pins, 500 mm board, 1600x1200 photo) took about 
 ## Troubleshooting
 
 - **macOS says the file can't be opened the first time.** Gatekeeper may ask the first time you double-click: right-click `Stringify.command`, choose **Open**, then **Open** again.
-- **"Python 3 was not found".** Install Python from python.org, then double-click again.
+- **"Python 3.11 or newer was not found".** Install Python from https://www.python.org/downloads/, then double-click again.
 - **`No module named stringify` when running by hand.** With Python 3.14 on macOS, the editable install's `.pth` file can get the "hidden" flag and Python skips it. That is why the launcher sets `PYTHONPATH` to the `src` folder. Do the same by hand (as above).
 - **Port in use.** Stringify uses port 8765. If something else has it, run by hand with `--port 8766`.
 - **Setup keeps failing.** Delete the `.venv` folder and double-click again.

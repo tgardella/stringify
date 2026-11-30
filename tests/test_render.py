@@ -43,3 +43,10 @@ def test_upto_line(run):
 def test_hires_render_size(run):
     _, r, _ = run
     assert render_result(r, cell_mm=0.5).size == (round(120 / 0.5),) * 2
+
+
+def test_hires_cell_capped():
+    from stringify.render import hires_cell_mm
+    assert hires_cell_mm(Settings(diameter_mm=500)) == 0.25
+    assert hires_cell_mm(Settings(diameter_mm=2000)) == 0.5
+    assert round(2000 / hires_cell_mm(Settings(diameter_mm=2000))) == 4000

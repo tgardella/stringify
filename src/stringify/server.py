@@ -22,7 +22,7 @@ from .config import Crop, Settings, SettingsError, ThreadColor
 from .engine import generate
 from .imageprep import build_target, circle_mask, clamp_crop, load_image
 from .instructions import thread_lengths_m
-from .render import render_result
+from .render import hires_cell_mm, render_result
 from .storage import Store
 from .suggest import suggest_palette
 
@@ -162,6 +162,34 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
         pool.submit(run)
         return job["id"]
 
+    def active_job_id(pid: str) -> str | None:
+        """Id of the project's queued/running generate job, if any."""
+        with lock:
+            for j in jobs.values():
+                if (j["project_id"] == pid and j["kind"] == "generate"
+                        and j["state"] in ("running", "queued")):
+                    return j["id"]
+        return None
+
+    def status_fields(pid: str) -> dict:
+        """has_result / has_progress / build_done / active_job_id, used by the UI to offer
+        Review and Build links. Unreadable files degrade to False rather than failing."""
+        out = {}
+        try:
+            out["has_progress"] = store.has_progress(pid)
+        except (KeyError, ValueError, OSError):
+            out["has_progress"] = False
+        try:
+            out["has_result"] = store.has_result(pid)
+        except (KeyError, OSError):
+            out["has_result"] = False
+        try:
+            out["build_done"] = out["has_progress"] and store.build_done(pid)
+        except (KeyError, ValueError, TypeError, OSError):
+            out["build_done"] = False
+        out["active_job_id"] = active_job_id(pid)
+        return out
+
     def job_inputs(pid: str):
         p = store.get_project(pid)
         img = load_image(store.source_path(pid))
@@ -190,7 +218,7 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
                 with lock:
                     job["state"] = "cancelled"
                 return
-            store.save_result(pid, result)
+            store.save_result(pid, result, crop)
             store.reset_progress(pid)
             with lock:
                 job["done"] = result.total_lines()
@@ -232,10 +260,7 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
     def list_projects():
         out = store.list_projects()
         for item in out:
-            try:
-                item["has_progress"] = store.has_progress(item["id"])
-            except (KeyError, ValueError, OSError):
-                item["has_progress"] = False
+            item.update(status_fields(item["id"]))
         return out
 
     @app.post("/api/projects")
@@ -249,12 +274,15 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
 
     @app.get("/api/projects/{pid}")
     def get_project(pid: str):
-        return project(pid)
+        p = project(pid)
+        p.update(status_fields(pid))
+        return p
 
     @app.put("/api/projects/{pid}")
     def put_project(pid: str, patch: dict = Body(...)):
         p = project(pid)
-        unknown = set(patch) - {"name", "crop", "settings", "palette", "approved"}
+        # "approved" is not accepted here: approval only happens via POST /approve
+        unknown = set(patch) - {"name", "crop", "settings", "palette"}
         if unknown:
             raise _bad(f"unknown keys: {sorted(unknown)}")
         patch = dict(patch)
@@ -271,8 +299,6 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
             patch["crop"] = {"cx": c.cx, "cy": c.cy, "r": c.r}
         if "name" in patch and not isinstance(patch["name"], str):
             raise _bad("name must be a string")
-        if "approved" in patch and not isinstance(patch["approved"], bool):
-            raise _bad("approved must be a boolean")
         try:
             return store.update_project(pid, patch)
         except KeyError:
@@ -368,13 +394,19 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
     @app.get("/api/projects/{pid}/preview.png")
     def result_preview(pid: str, hires: int = 0):
         res = result_or_404(pid)
-        return _png(render_result(res, cell_mm=0.25 if hires else None))
+        return _png(render_result(res, cell_mm=hires_cell_mm(res.settings) if hires else None))
 
     @app.get("/api/projects/{pid}/target.png")
     def target_png(pid: str):
-        p = project(pid)
+        """The target as the optimizer saw it: the current result's settings and crop if there
+        is a result, otherwise the project's current ones."""
+        project(pid)
         try:
             img, crop, settings, _ = job_inputs(pid)
+            res = store.load_result(pid)
+            if res is not None:
+                settings = res.settings
+                crop = store.load_result_crop(pid) or crop
         except (SettingsError, TypeError, ValueError) as e:
             raise _bad(str(e))
         t = build_target(img, crop, settings)
@@ -395,9 +427,9 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
 
     @app.get("/api/projects/{pid}/instructions.txt")
     def instructions(pid: str):
-        project(pid)
+        p = project(pid)
         f = store.home / "projects" / pid / "instructions.txt"
-        if not f.exists():
+        if not p.get("approved") or not f.exists():
             raise HTTPException(404, "not approved yet")
         return PlainTextResponse(
             f.read_text(encoding="utf-8"),

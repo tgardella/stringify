@@ -96,6 +96,8 @@ def test_result_resets_approved_and_duplicate(tmp_path):
     st.save_progress(pid, {"chunk": 0, "step": 3})
     st.save_result(pid, _result())
     assert st.get_project(pid)["approved"] is False
+    for f in ("instructions.txt", "preview.png", "preview_hires.png"):
+        assert not (tmp_path / "projects" / pid / f).exists(), f
     st.update_project(pid, {"approved": True})
     nid = st.duplicate_project(pid)
     assert st.get_project(nid)["name"] == "a (copy)"
@@ -111,3 +113,16 @@ def test_export_requires_result(tmp_path):
     assert st.load_result(pid) is None
     with pytest.raises(ValueError):
         st.export_outputs(pid)
+
+
+def test_result_crop_snapshot(tmp_path):
+    from stringify.config import Crop
+    st = Store(tmp_path)
+    pid = st.create_project("a", _png(), "a.png")
+    assert st.load_result_crop(pid) is None and not st.has_result(pid)
+    st.save_result(pid, _result(), Crop(10, 20, 5))
+    assert st.has_result(pid)
+    assert st.load_result_crop(pid) == Crop(10.0, 20.0, 5.0)
+    assert st.load_result(pid) is not None
+    st.save_result(pid, _result())          # no crop given (older callers)
+    assert st.load_result_crop(pid) is None

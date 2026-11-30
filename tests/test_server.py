@@ -208,3 +208,93 @@ def test_list_projects_has_progress(client, pid):
     client.put(f"/api/projects/{pid}/progress", json={"chunk": 1, "step": 2})
     item = next(p for p in client.get("/api/projects").json() if p["id"] == pid)
     assert item["has_progress"] is True
+
+
+def _item(client, pid):
+    return next(p for p in client.get("/api/projects").json() if p["id"] == pid)
+
+
+def test_list_projects_result_job_and_build_done(client, pid):
+    item = _item(client, pid)
+    assert item["has_result"] is False and item["active_job_id"] is None
+    assert item["build_done"] is False
+    p = client.get(f"/api/projects/{pid}").json()
+    assert p["has_result"] is False and p["active_job_id"] is None
+
+    # active job is reported while it runs
+    client.put(f"/api/projects/{pid}", json={"settings": {"target_lines": 100000, "chunk_size": 100}})
+    jid = client.post(f"/api/projects/{pid}/generate").json()["job_id"]
+    assert _item(client, pid)["active_job_id"] == jid
+    assert client.get(f"/api/projects/{pid}").json()["active_job_id"] == jid
+    client.post(f"/api/jobs/{jid}/cancel")
+    wait(client, jid)
+    assert _item(client, pid)["active_job_id"] is None
+
+    client.put(f"/api/projects/{pid}", json={"settings": SMALL, "palette": [
+        {"name": "Red", "hex": "#FF0000"}, {"name": "Green", "hex": "#00FF00"},
+        {"name": "Blue", "hex": "#0000FF"}]})
+    assert run_generate(client, pid)["state"] == "done"
+    item = _item(client, pid)
+    assert item["has_result"] is True and item["has_progress"] is False and item["build_done"] is False
+    assert client.get(f"/api/projects/{pid}").json()["has_result"] is True
+
+    res = client.get(f"/api/projects/{pid}/result").json()
+    chunks = [c for c in res["chunks"] if len(c["pins"]) >= 2]
+    last = len(chunks) - 1
+    assert last >= 1
+    client.put(f"/api/projects/{pid}/progress", json={"chunk": last, "step": 0})
+    item = _item(client, pid)
+    assert item["has_progress"] is True and item["build_done"] is False
+    client.put(f"/api/projects/{pid}/progress",
+               json={"chunk": last, "step": len(chunks[last]["pins"]) - 1})
+    assert _item(client, pid)["build_done"] is True
+    client.put(f"/api/projects/{pid}/progress", json={"chunk": last + 1, "step": 0})
+    assert _item(client, pid)["build_done"] is True
+
+
+def test_regenerate_clears_exports_and_approval(client, store, pid):
+    assert run_generate(client, pid)["state"] == "done"
+    assert client.post(f"/api/projects/{pid}/approve").status_code == 200
+    assert client.get(f"/api/projects/{pid}/instructions.txt").status_code == 200
+    client.put(f"/api/projects/{pid}/progress", json={"chunk": 1, "step": 1})
+    assert run_generate(client, pid, confirm=True)["state"] == "done"
+    d = store.home / "projects" / pid
+    for f in ("instructions.txt", "preview.png", "preview_hires.png"):
+        assert not (d / f).exists(), f
+    assert client.get(f"/api/projects/{pid}").json()["approved"] is False
+    assert client.get(f"/api/projects/{pid}/instructions.txt").status_code == 404
+
+
+def test_instructions_404_when_not_approved(client, store, pid):
+    assert run_generate(client, pid)["state"] == "done"
+    client.post(f"/api/projects/{pid}/approve")
+    store.update_project(pid, {"approved": False})   # stale file left behind must not be served
+    assert client.get(f"/api/projects/{pid}/instructions.txt").status_code == 404
+
+
+def test_put_rejects_approved(client, pid):
+    r = client.put(f"/api/projects/{pid}", json={"approved": True})
+    assert r.status_code == 400
+    assert client.get(f"/api/projects/{pid}").json()["approved"] is False
+
+
+def test_target_png_uses_result_snapshot(client, store, pid):
+    assert run_generate(client, pid)["state"] == "done"
+    before = client.get(f"/api/projects/{pid}/target.png").content
+    # change crop and settings after generating: the review target must still match the result
+    client.put(f"/api/projects/{pid}", json={"crop": {"cx": 40, "cy": 40, "r": 30},
+                                             "settings": {"brightness": 0.5, "cell_mm": 3}})
+    assert client.get(f"/api/projects/{pid}/target.png").content == before
+    assert store.load_result_crop(pid) is not None
+
+
+def test_target_png_old_result_without_crop(client, store, pid):
+    assert run_generate(client, pid)["state"] == "done"
+    import json
+    f = store.home / "projects" / pid / "result.json"
+    d = json.loads(f.read_text())
+    d.pop("crop")
+    f.write_text(json.dumps(d))
+    assert store.load_result_crop(pid) is None
+    assert client.get(f"/api/projects/{pid}/result").status_code == 200
+    assert client.get(f"/api/projects/{pid}/target.png").status_code == 200

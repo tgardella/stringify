@@ -12,6 +12,14 @@ from .kernels import composite
 from .raster import line_coverage
 
 
+HIRES_MAX_PX = 4000
+
+
+def hires_cell_mm(settings) -> float:
+    """Cell size for the true-thread-width close-up: 0.25 mm, capped at HIRES_MAX_PX across."""
+    return max(0.25, settings.diameter_mm / HIRES_MAX_PX)
+
+
 def render_result(result: Result, cell_mm: float | None = None, upto_line: int | None = None) -> Image.Image:
     s = result.settings
     cell = s.cell_mm if cell_mm is None else cell_mm

@@ -1,5 +1,5 @@
 // Setup screen: circle cropper, settings form, palette panel, generate button.
-import { api, el, navigate } from "/static/app.js";
+import { api, el, navigate, planLinks } from "/static/app.js";
 
 const DEFAULTS = {
   diameter_mm: 500, num_pins: 288, board: "white", thread_width_mm: 0.41, cell_mm: 1.75,
@@ -36,7 +36,8 @@ const SLIDERS = [
 const CONFIRM_TEXT = "You have build progress on this project. Regenerating will reset it. Continue?";
 
 /** Start generation, asking for confirmation if build progress exists.
- *  Resolves to {job_id}, or null if the user declined. A running job throws Error with status 409. */
+ *  Resolves to {job_id}, or null if the user declined. A running job throws Error with status 409,
+ *  code "job_running" and activeJobId (the running generate job's id, or null if unknown). */
 export async function postGenerate(pid) {
   try {
     return await api("POST", `/api/projects/${encodeURIComponent(pid)}/generate`);
@@ -48,6 +49,12 @@ export async function postGenerate(pid) {
     if (err.status === 409 && err.message === "job_running") {
       const e = new Error("Something is still running for this project. Wait for it to finish and try again.");
       e.status = 409;
+      e.code = "job_running";
+      e.activeJobId = null;
+      try {
+        const p = await api("GET", `/api/projects/${encodeURIComponent(pid)}`);
+        e.activeJobId = p.active_job_id || null;
+      } catch { /* keep the plain message */ }
       throw e;
     }
     throw err;
@@ -116,7 +123,7 @@ export async function render(root, params) {
     oninput: () => { state.name = nameInput.value; scheduleSave(); } });
   const head = el("div", { class: "setup-head" },
     el("a", { href: "#/" }, "← Projects"),
-    el("div", { class: "title" }, nameInput), status);
+    el("div", { class: "title" }, nameInput), ...planLinks({ ...project, id: pid }), status);
 
   // ---- cropper ---------------------------------------------------------
   const canvas = el("canvas", { "aria-label": "Photo with board circle. Drag to move, scroll to resize." });
@@ -455,6 +462,10 @@ export async function render(root, params) {
       if (!res) return;   // declined the confirmation
       navigate(`#/p/${pid}/review?job=${res.job_id}`);
     } catch (err) {
+      if (err.code === "job_running" && err.activeJobId && alive) {
+        navigate(`#/p/${pid}/review?job=${encodeURIComponent(err.activeJobId)}`);   // show the running job
+        return;
+      }
       generateMsg.textContent = err.message;
     } finally {
       if (alive) drawPalette();   // re-evaluates the disabled state
@@ -471,8 +482,22 @@ export async function render(root, params) {
   drawPalette(); drawInventory();
   setStatus("");
 
+  // Leaving the page (tab closed, reload): send a pending autosave that survives unload.
+  function flushOnUnload() {
+    if (!dirty && !inflight) return;   // an in-flight PUT may be cut off by the unload: resend
+    clearTimeout(saveTimer); saveTimer = null; dirty = false;
+    try {
+      fetch(`/api/projects/${encodeURIComponent(pid)}`, { method: "PUT", keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: state.name, crop: state.crop, settings: state.settings, palette: state.palette }),
+      }).catch(() => {});
+    } catch { /* nothing more to do */ }
+  }
+  window.addEventListener("pagehide", flushOnUnload);
+
   return () => {                // cleanup when leaving the screen
     alive = false;
+    window.removeEventListener("pagehide", flushOnUnload);
     window.removeEventListener("resize", onResize);
     timers.forEach((t) => clearInterval(t));
     if (dirty) save();          // flush a pending autosave

@@ -160,3 +160,32 @@ def test_chunk_and_result_helpers():
                palette=[BLACK, RED, WHITE], settings=_small(), stopped_early=False, final_error=1.0)
     assert r.lines_per_color() == [3, 1, 0]
     assert r.total_lines() == 4
+
+
+def _assert_no_adjacent_same_color_and_continuous(r):
+    for prev, cur in zip(r.chunks, r.chunks[1:]):
+        assert prev.color_index != cur.color_index
+    last = {}
+    for ch in r.chunks:
+        assert len(ch.pins) >= 2
+        if ch.color_index in last:
+            assert ch.pins[0] == last[ch.color_index]
+        last[ch.color_index] = ch.pins[-1]
+
+
+def test_same_color_rounds_merge_into_one_chunk():
+    # a single color wins every round: the chunk_size-limited rounds must merge into one chunk
+    s = _small(chunk_size=20, target_lines=150)
+    r = generate(_target(s), s, [BLACK])
+    assert r.total_lines() > 20
+    assert len(r.chunks) == 1
+    assert r.chunks[0].num_lines() == r.total_lines()
+    _assert_no_adjacent_same_color_and_continuous(r)
+
+
+def test_adjacent_chunks_never_share_color(mixed):
+    _, _, r = mixed
+    _assert_no_adjacent_same_color_and_continuous(r)
+    s = _small(chunk_size=5, target_lines=200)
+    r2 = generate(_target(s), s, [BLACK, RED, WHITE])
+    _assert_no_adjacent_same_color_and_continuous(r2)
