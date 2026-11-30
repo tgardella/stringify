@@ -1,0 +1,233 @@
+// Review screen: generation progress with live preview, then compare, zoom, stats and approve.
+import { api, el, navigate } from "/static/app.js";
+import { postGenerate } from "/static/setup.js";
+
+export async function render(root, params) {
+  const pid = params.id;
+  const jobId = params.query.get("job");
+  const timers = new Set();
+  const listeners = [];          // [target, type, fn] removed on leave
+  let alive = true;
+
+  const on = (target, type, fn, opts) => {
+    target.addEventListener(type, fn, opts);
+    listeners.push([target, type, fn, opts]);
+  };
+  const stopTimers = () => { timers.forEach((t) => clearInterval(t)); timers.clear(); };
+  const backToSetup = () => el("a", { class: "btn", href: `#/p/${pid}/setup` }, "Back to setup");
+
+  async function getResult() {
+    try { return await api("GET", `/api/projects/${pid}/result`); }
+    catch (err) { if (err.status === 404) return null; throw err; }
+  }
+
+  // ---- running job -----------------------------------------------------
+  function showJob(id) {
+    const msg = el("p", { class: "hint", role: "status" }, "Starting…");
+    const bar = el("div", {});
+    const progress = el("div", { class: "progress", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100 }, bar);
+    const live = el("img", { class: "live-img hidden", alt: "Live preview of the plan so far" });
+    const cancelBtn = el("button", { type: "button", class: "danger", onclick: async () => {
+      cancelBtn.disabled = true;
+      try { await api("POST", `/api/jobs/${id}/cancel`); } catch (err) { msg.textContent = err.message; }
+    } }, "Cancel");
+    root.replaceChildren(el("h1", {}, "Generating your plan"),
+      el("p", { class: "lead" }, "This can take a few minutes. The picture below sharpens as lines are added."),
+      el("section", { class: "panel" }, progress, msg, live, el("div", { class: "btn-row" }, cancelBtn)));
+
+    let busy = false, framing = false;
+    const refreshFrame = () => {
+      if (framing) return;
+      framing = true;
+      const probe = new Image();       // swap only once loaded, so a 404 never shows a broken image
+      probe.onload = () => { framing = false; if (alive) { live.src = probe.src; live.classList.remove("hidden"); } };
+      probe.onerror = () => { framing = false; };
+      probe.src = `/api/jobs/${id}/preview.png?t=${Date.now()}`;
+    };
+    const tick = async () => {
+      if (busy || !alive) return;
+      busy = true;
+      try {
+        const j = await api("GET", `/api/jobs/${id}`);
+        if (!alive) return;
+        if (j.state === "running" || j.state === "queued") {
+          const pct = j.total ? Math.min(100, (100 * j.done) / j.total) : 0;
+          bar.style.width = pct + "%";
+          progress.setAttribute("aria-valuenow", String(Math.round(pct)));
+          msg.textContent = j.state === "queued" ? "Waiting to start…"
+            : `${j.done} of ${j.total} lines${j.message ? " · " + j.message : ""}`;
+          refreshFrame();
+          return;
+        }
+        stopTimers();
+        if (j.state === "done") await showResult();
+        else if (j.state === "cancelled") await showStopped("Generation was cancelled.", false);
+        else await showStopped(j.message || "Generation failed.", true);
+      } catch (err) {
+        if (alive) msg.textContent = err.message;
+      } finally { busy = false; }
+    };
+    const t = setInterval(tick, 1000);
+    timers.add(t);
+    tick();
+  }
+
+  async function showStopped(text, isError) {
+    const prev = await getResult();
+    if (!alive) return;
+    root.replaceChildren(el("h1", {}, isError ? "Generation failed" : "Generation cancelled"),
+      el("p", { class: isError ? "error" : "lead" }, text),
+      el("div", { class: "btn-row" }, backToSetup(),
+        prev ? el("button", { type: "button", onclick: () => showResult(prev) }, "Show previous result") : null));
+  }
+
+  // ---- result ----------------------------------------------------------
+  async function showResult(known) {
+    const [result, project] = await Promise.all([known || getResult(), api("GET", `/api/projects/${pid}`)]);
+    if (!alive) return;
+    if (!result) {
+      root.replaceChildren(el("h1", {}, "No result yet"),
+        el("p", { class: "lead" }, "Generate a plan from the setup screen first."),
+        el("div", { class: "btn-row" }, backToSetup()));
+      return;
+    }
+    const bust = Date.now();
+    const compare = el("section", { class: "panel compare" },
+      el("figure", {}, el("img", { src: `/api/projects/${pid}/target.png?t=${bust}`, alt: "Your photo as the optimizer sees it" }),
+        el("figcaption", {}, "Your photo (as the optimizer sees it)")),
+      el("figure", {}, el("img", { src: `/api/projects/${pid}/preview.png?t=${bust}`, alt: "Simulated finished piece" }),
+        el("figcaption", {}, "Finished piece from a distance")));
+
+    const zoomPanel = buildZoom(bust);
+    const statsPanel = buildStats(result);
+    const actions = el("section", { class: "panel" });
+    let approved = !!project.approved;
+    const msg = el("span", { class: "error", role: "alert" });
+
+    function drawActions() {
+      const regen = el("button", { type: "button", onclick: async () => {
+        regen.disabled = true; msg.textContent = "";
+        try {
+          const res = await postGenerate(pid);
+          if (res) navigate(`#/p/${pid}/review?job=${res.job_id}`);
+        } catch (err) { msg.textContent = err.message; }
+        regen.disabled = false;
+      } }, "Regenerate");
+      const tweak = el("a", { class: "btn", href: `#/p/${pid}/setup` }, "Tweak settings");
+      let tail;
+      if (approved) {
+        tail = [el("a", { class: "btn", href: `/api/projects/${pid}/instructions.txt`, download: "" }, "Download instructions (.txt)"),
+          el("a", { class: "btn primary", href: `#/p/${pid}/build` }, "Start building")];
+      } else {
+        const approve = el("button", { type: "button", class: "primary", onclick: async () => {
+          approve.disabled = true; msg.textContent = "";
+          try { await api("POST", `/api/projects/${pid}/approve`); approved = true; if (alive) drawActions(); }
+          catch (err) { msg.textContent = err.message; approve.disabled = false; }
+        } }, "Approve");
+        tail = [approve];
+      }
+      actions.replaceChildren(el("div", { class: "btn-row", style: "margin-top:0" }, tweak, regen, ...tail, msg),
+        approved ? null : el("p", { class: "hint" }, "Approving locks in this plan and lets you download the instructions and start building."));
+    }
+    drawActions();
+
+    root.replaceChildren(el("h1", {}, "Review your plan"),
+      el("p", { class: "lead" }, "Compare the simulated result with your photo before you start building."),
+      compare, zoomPanel, statsPanel, actions);
+  }
+
+  function buildStats(result) {
+    const lpc = result.lines_per_color || [];
+    const len = result.thread_lengths_m || [];
+    const rows = result.palette.map((c, i) => el("tr", {},
+      el("td", {}, el("span", { class: "dot", style: `background:${c.hex}` })),
+      el("td", {}, c.name),
+      el("td", { class: "num" }, lpc[i] ?? 0),
+      el("td", { class: "num" }, (len[i] ?? 0).toFixed(1))));
+    const totalLen = len.reduce((a, b) => a + b, 0);
+    const chunks = result.num_chunks ?? result.chunks.length;
+    const table = el("table", { class: "stats" },
+      el("thead", {}, el("tr", {}, el("th", {}), el("th", {}, "Color"), el("th", { class: "num" }, "Lines"), el("th", { class: "num" }, "Length (m)"))),
+      el("tbody", {}, rows),
+      el("tfoot", {}, el("tr", {}, el("td", {}), el("td", {}, "Total"),
+        el("td", { class: "num" }, result.total_lines ?? lpc.reduce((a, b) => a + b, 0)),
+        el("td", { class: "num" }, totalLen.toFixed(1)))));
+    const total = result.total_lines ?? lpc.reduce((a, b) => a + b, 0);
+    return el("section", { class: "panel" }, el("h2", {}, "Thread you will need"), table,
+      el("p", {}, `${chunks} chunks, so ${Math.max(0, chunks - 1)} color switches while building.`),
+      result.stopped_early
+        ? el("p", { class: "notice" }, `Stopped at ${total} lines — adding more lines wasn't improving the picture.`) : null);
+  }
+
+  // ---- zoomable close-up -----------------------------------------------
+  function buildZoom(bust) {
+    const view = el("div", { class: "zoom-view", tabindex: 0, "aria-label": "Close-up. Scroll to zoom, drag to pan." });
+    const status = el("span", { class: "hint" });
+    const details = el("details", { class: "panel" }, el("summary", {}, "Close-up (true thread width)"));
+    const bar = el("div", { class: "zoom-bar" });
+    details.append(bar, view);
+
+    let img = null, s = 1, fit = 1, tx = 0, ty = 0, started = false;
+    const apply = () => { if (img) img.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`; };
+    function zoomAt(factor, cx, cy) {
+      const ns = Math.min(fit * 16, Math.max(fit * 0.5, s * factor));
+      const k = ns / s;
+      tx = cx - (cx - tx) * k; ty = cy - (cy - ty) * k; s = ns;
+      apply();
+    }
+    const center = () => ({ x: view.clientWidth / 2, y: view.clientHeight / 2 });
+    const mkBtn = (label, text, fn) => el("button", { type: "button", class: "small", "aria-label": label, onclick: fn }, text);
+    bar.append(
+      mkBtn("Zoom in", "+", () => { const c = center(); zoomAt(1.5, c.x, c.y); }),
+      mkBtn("Zoom out", "−", () => { const c = center(); zoomAt(1 / 1.5, c.x, c.y); }),
+      mkBtn("Fit to window", "Fit", () => { if (img) fitView(); }), status);
+
+    function fitView() {
+      fit = Math.min(view.clientWidth / img.naturalWidth, view.clientHeight / img.naturalHeight) || 1;
+      s = fit;
+      tx = (view.clientWidth - img.naturalWidth * s) / 2;
+      ty = (view.clientHeight - img.naturalHeight * s) / 2;
+      apply();
+    }
+    function load() {
+      started = true;
+      status.textContent = "Loading…";
+      img = el("img", { alt: "Close-up of the simulated piece", draggable: "false" });
+      img.onload = () => { status.textContent = ""; fitView(); };
+      img.onerror = () => { status.className = "error"; status.textContent = "Could not load the close-up."; };
+      view.append(img);
+      img.src = `/api/projects/${pid}/preview.png?hires=1&t=${bust}`;
+    }
+    on(details, "toggle", () => { if (details.open && !started) load(); });
+
+    on(view, "wheel", (e) => {
+      if (!img) return;
+      e.preventDefault();
+      const r = view.getBoundingClientRect();
+      zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+    let drag = null;
+    on(view, "pointerdown", (e) => {
+      if (!img) return;
+      drag = { x: e.clientX - tx, y: e.clientY - ty };
+      view.setPointerCapture(e.pointerId);
+      view.classList.add("dragging");
+    });
+    on(view, "pointermove", (e) => { if (drag) { tx = e.clientX - drag.x; ty = e.clientY - drag.y; apply(); } });
+    const end = () => { drag = null; view.classList.remove("dragging"); };
+    on(view, "pointerup", end);
+    on(view, "pointercancel", end);
+    on(window, "resize", () => { if (img && img.naturalWidth) fitView(); });
+    return details;
+  }
+
+  // ---- entry -----------------------------------------------------------
+  if (jobId) showJob(jobId);
+  else await showResult();
+
+  return () => {
+    alive = false;
+    stopTimers();
+    for (const [t, type, fn, opts] of listeners) t.removeEventListener(type, fn, opts);
+  };
+}

@@ -35,6 +35,25 @@ const SLIDERS = [
 
 const CONFIRM_TEXT = "You have build progress on this project. Regenerating will reset it. Continue?";
 
+/** Start generation, asking for confirmation if build progress exists.
+ *  Resolves to {job_id}, or null if the user declined. A running job throws Error with status 409. */
+export async function postGenerate(pid) {
+  try {
+    return await api("POST", `/api/projects/${pid}/generate`);
+  } catch (err) {
+    if (err.status === 409 && err.message === "progress_exists") {
+      if (!confirm(CONFIRM_TEXT)) return null;
+      return await api("POST", `/api/projects/${pid}/generate?confirm=true`);
+    }
+    if (err.status === 409 && err.message === "job_running") {
+      const e = new Error("Something is still running for this project. Wait for it to finish and try again.");
+      e.status = 409;
+      throw e;
+    }
+    throw err;
+  }
+}
+
 export async function render(root, params) {
   const pid = params.id;
   const [project, inventory] = await Promise.all([
@@ -432,18 +451,8 @@ export async function render(root, params) {
     generateBtn.disabled = true;
     try {
       if (!(await save())) { generateMsg.textContent = "Fix the problem shown at the top first."; return; }
-      let res;
-      try {
-        res = await api("POST", `/api/projects/${pid}/generate`);
-      } catch (err) {
-        if (err.status === 409 && err.message === "progress_exists") {
-          if (!confirm(CONFIRM_TEXT)) return;
-          res = await api("POST", `/api/projects/${pid}/generate?confirm=true`);
-        } else if (err.status === 409 && err.message === "job_running") {
-          generateMsg.textContent = "Something is still running for this project. Wait for it to finish and try again.";
-          return;
-        } else throw err;
-      }
+      const res = await postGenerate(pid);
+      if (!res) return;   // declined the confirmation
       navigate(`#/p/${pid}/review?job=${res.job_id}`);
     } catch (err) {
       generateMsg.textContent = err.message;

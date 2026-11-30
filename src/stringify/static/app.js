@@ -1,6 +1,7 @@
 // Stringify front end: hash router, API helper and the projects list.
 // To add a screen: write a module that exports render(root, params) and add one line to ROUTES.
 import * as setup from "/static/setup.js";
+import * as review from "/static/review.js";
 
 // ---- helpers shared by all screens -----------------------------------------
 
@@ -114,7 +115,7 @@ function comingSoon(title) {
 // params = { id, query: URLSearchParams }
 const ROUTES = {
   setup,
-  review: comingSoon("Review"),   // Task 11: replace with `import * as review from "/static/review.js"`
+  review,
   build: comingSoon("Build"),     // Task 12
 };
 
