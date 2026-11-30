@@ -204,7 +204,7 @@ export async function render(root, params) {
     drawer.replaceChildren(...chunks.map((c, i) => {
       const done = i < chunk || (i === chunk && step === lineCount(i));
       return el("button", { type: "button", class: "row" + (i === chunk ? " cur" : ""), onclick: () => jump(i) },
-        el("span", { class: "swatch", style: `background:${colorOf(i).hex}` }),
+        el("span", { class: "cdot", style: `background:${colorOf(i).hex}` }),
         el("span", { class: "nm" }, `Chunk ${i + 1} · ${colorOf(i).name}`),
         el("span", { class: "rng" }, `lines ${offsets[i] + 1}–${offsets[i] + lineCount(i)}`),
         el("span", { class: "ck" }, done ? "✓" : ""));
@@ -215,7 +215,7 @@ export async function render(root, params) {
     const first = firstOfColor(chunk);
     header.replaceChildren(
       el("div", { class: "build-title" }, `Chunk ${chunk + 1} of ${chunks.length}`),
-      el("span", { class: "swatch big", style: `background:${col.hex}` }),
+      el("span", { class: "cdot big", style: `background:${col.hex}` }),
       el("strong", {}, col.name),
       el("span", { class: "build-start" }, `${first ? "Start at pin" : "Continue from pin"} ${p[0]}`),
       el("a", { class: "btn small", href: "#/" }, "Projects"));
@@ -232,7 +232,7 @@ export async function render(root, params) {
         const nc = colorOf(chunk + 1), np = chunks[chunk + 1].pins[0];
         endCard.replaceChildren(el("h2", {}, "Pause this color"),
           el("p", {}, `Next: ${nc.name}, `,
-            el("span", { class: "swatch", style: `background:${nc.hex}` }),
+            el("span", { class: "cdot", style: `background:${nc.hex}` }),
             ` ${firstOfColor(chunk + 1) ? "start at" : "continue from"} pin ${np}`));
       }
     } else {

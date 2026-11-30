@@ -128,8 +128,8 @@ table.stats tfoot td { font-weight: 600; }
 .build-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; font-size: 1.1rem; }
 .build-title { font-weight: 700; font-size: 1.3rem; }
 .build-start { color: var(--muted); flex: 1 1 auto; }
-.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--border); vertical-align: middle; }
-.swatch.big { width: 26px; height: 26px; }
+.cdot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--border); vertical-align: middle; }
+.cdot.big { width: 26px; height: 26px; }
 .build-main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 20px; align-items: start; }
 @media (max-width: 860px) { .build-main { grid-template-columns: 1fr; } }
 .build-pins { display: flex; align-items: baseline; justify-content: center; gap: .25em; font-size: clamp(3rem, 12vw, 7rem); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
