@@ -96,13 +96,14 @@ export async function render(root, params) {
       header,
       el("div", { class: "build-main" },
         el("div", { class: "build-left" },
-          el("section", { class: "panel" }, bigPins, counter, endCard,
+          el("section", { class: "panel build-pins-panel" }, bigPins, counter, endCard,
             el("div", { class: "build-controls" }, backBtn, nextBtn)),
           el("section", { class: "panel" }, strip),
           el("div", { class: "build-tools" }, nextChunkBtn, drawerBtn, savedLabel,
             el("span", { class: "hint" }, "Keys: → or space = next, ← = back")),
           drawer),
-        el("section", { class: "panel build-diagram" }, canvas))));
+        el("section", { class: "panel build-diagram" }, canvas,
+          el("p", { class: "hint diagram-key" }, "Green pin = where your thread is now. Follow the arrow to the next pin.")))));
 
   // ---- diagram -----------------------------------------------------------
   // Done lines accumulate on an offscreen canvas; going forward only draws the new lines.
@@ -158,6 +159,47 @@ export async function render(root, params) {
     drawn = 0;
     drawPins();
   }
+  const HERE = "#22c55e";   // green: the pin you are on now
+  // Green ring on the current pin, an arrow along the line and an arrowhead at
+  // the next pin, plus number tags on both so the direction is unmistakable.
+  function drawDirection(ctx, fromPin, toPin, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const head = (cx, cy, s) => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx - ux * s - uy * s * 0.6, cy - uy * s + ux * s * 0.6);
+      ctx.lineTo(cx - ux * s + uy * s * 0.6, cy - uy * s - ux * s * 0.6);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    };
+    ctx.fillStyle = HERE; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 1.5 * dpr;
+    // arrowheads at the middle and end of the line
+    head(x1 + dx * 0.55, y1 + dy * 0.55, 13 * dpr);
+    head(x2 - ux * 7 * dpr, y2 - uy * 7 * dpr, 16 * dpr);
+    // you-are-here pin: filled green with a halo
+    ctx.beginPath(); ctx.arc(x1, y1, 11 * dpr, 0, 2 * Math.PI);
+    ctx.fillStyle = "rgba(34,197,94,.3)"; ctx.fill();
+    ctx.beginPath(); ctx.arc(x1, y1, 6.5 * dpr, 0, 2 * Math.PI);
+    ctx.fillStyle = HERE; ctx.fill(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2 * dpr; ctx.stroke();
+    // next pin: hollow ring
+    ctx.beginPath(); ctx.arc(x2, y2, 6.5 * dpr, 0, 2 * Math.PI);
+    ctx.fillStyle = boardColor; ctx.fill(); ctx.strokeStyle = HERE; ctx.lineWidth = 3 * dpr; ctx.stroke();
+    tag(ctx, x1, y1, `${fromPin}`, HERE, "#04210f");
+    tag(ctx, x2, y2, `→ ${toPin}`, "#ffffff", "#111111");
+  }
+  // number tag placed just inside the ring, toward the centre
+  function tag(ctx, x, y, text, bg, fg) {
+    const c = size / 2, vx = c - x, vy = c - y, d = Math.hypot(vx, vy) || 1;
+    const tx = x + (vx / d) * 30 * dpr, ty = y + (vy / d) * 30 * dpr;
+    ctx.font = `bold ${14 * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(text).width + 12 * dpr, h = 20 * dpr;
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(tx - w / 2, ty - h / 2, w, h, 6 * dpr); else ctx.rect(tx - w / 2, ty - h / 2, w, h);
+    ctx.fill();
+    ctx.fillStyle = fg; ctx.fillText(text, tx, ty);
+  }
   function drawDiagram() {
     if (!size) return;
     const target = globalIndex();
@@ -178,8 +220,7 @@ export async function render(root, params) {
       // thin contrasting under-stroke keeps the bold line visible against similar colors
       drawLine(ctx, p[step], p[step + 1], boardColor === "#000000" ? "#ffffff" : "#000000", 4.5 * dpr, 0.35);
       drawLine(ctx, p[step], p[step + 1], colorOf(chunk).hex, 3 * dpr, 1);
-      ctx.fillStyle = colorOf(chunk).hex;
-      for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.beginPath(); ctx.arc(x, y, 5 * dpr, 0, 2 * Math.PI); ctx.fill(); }
+      drawDirection(ctx, p[step], p[step + 1], x1, y1, x2, y2);
     }
   }
 

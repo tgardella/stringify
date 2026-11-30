@@ -44,5 +44,6 @@ def format_text(result: Result, project_name: str) -> str:
         name = result.palette[ch.color_index].name
         lines.append(f"Chunk {i} — {name} (lines {first}–{last}, {verb} pin {ch.pins[0]})")
         lines.append(" > ".join(str(p) for p in ch.pins))
+        lines.append("")  # blank line between chunks so each color change is easy to spot
         done = last
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines).rstrip("\n") + "\n"

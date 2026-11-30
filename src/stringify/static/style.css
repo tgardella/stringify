@@ -132,7 +132,8 @@ table.stats tfoot td { font-weight: 600; }
 .cdot.big { width: 26px; height: 26px; }
 .build-main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 20px; align-items: start; }
 @media (max-width: 860px) { .build-main { grid-template-columns: 1fr; } }
-.build-pins { display: flex; align-items: baseline; justify-content: center; gap: .25em; font-size: clamp(3rem, 12vw, 7rem); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.build-pins-panel { container-type: inline-size; }
+.build-pins { display: flex; align-items: baseline; justify-content: center; gap: .25em; font-size: clamp(1.8rem, 17cqi, 7rem); white-space: nowrap; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .build-pins .arrow, .build-pins .nxt { color: var(--muted); }
 .build-pins .cur { color: var(--accent); }
 .build-counter { text-align: center; color: var(--muted); margin-bottom: 12px; }
@@ -158,3 +159,4 @@ table.stats tfoot td { font-weight: 600; }
 .adj-layout { display: grid; grid-template-columns: 1fr 220px; gap: 20px; align-items: start; }
 .adj-thumb { width: 220px; height: 220px; border-radius: 50%; border: 1px solid var(--border); }
 @media (max-width: 640px) { .adj-layout { grid-template-columns: 1fr; } .adj-thumb { justify-self: center; } }
+.diagram-key { text-align: center; margin: 10px 0 0; }

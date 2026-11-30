@@ -66,8 +66,10 @@ Total: 8 lines in 3 chunks
 
 Chunk 1 — Red (lines 1–4, start at pin 62)
 62 > 224 > 59 > 220 > 56
+
 Chunk 2 — Black (lines 5–6, start at pin 7)
 7 > 150 > 9
+
 Chunk 3 — Red (lines 7–8, continue from pin 56)
 56 > 200 > 40
 ```

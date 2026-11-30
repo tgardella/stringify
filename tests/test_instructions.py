@@ -32,3 +32,11 @@ def test_empty_chunks_omitted():
 def test_thread_length_diameter_line():
     r = _result([Chunk(0, [1, 129])])
     assert thread_lengths_m(r) == pytest.approx([0.5 + 2 * 0.003, 0.0])
+
+
+def test_blank_line_between_chunks():
+    r = _result([Chunk(0, [2, 175, 26]), Chunk(1, [17, 254]), Chunk(0, [26, 30])])
+    t = format_text(r, "Test")
+    assert "2 > 175 > 26\n\nChunk 2 — White" in t
+    assert "17 > 254\n\nChunk 3 — Black" in t
+    assert t.endswith("26 > 30\n")
