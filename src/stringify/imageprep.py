@@ -56,7 +56,7 @@ class Target:
     grid_size: int
 
 
-def _circle_weight(g: int) -> np.ndarray:
+def circle_mask(g: int) -> np.ndarray:
     ys, xs = np.mgrid[0:g, 0:g]
     d2 = (xs + 0.5 - g / 2) ** 2 + (ys + 0.5 - g / 2) ** 2
     return (d2 <= (g / 2 - 0.5) ** 2).astype(np.float32).ravel()
@@ -74,7 +74,7 @@ def build_target(img: Image.Image, crop: Crop, settings: Settings) -> Target:
     rgb = adjust(rgb, settings.brightness, settings.contrast, settings.gamma)
     lin = srgb_to_linear(rgb).astype(np.float32).reshape(g * g, 3)
     lab = np.asarray(linear_to_lab(lin), dtype=np.float32).reshape(g * g, 3)
-    return Target(lin=lin, lab=lab, weight=_circle_weight(g), grid_size=g)
+    return Target(lin=lin, lab=lab, weight=circle_mask(g), grid_size=g)
 
 
 def cropped_preview(img: Image.Image, crop: Crop, size_px: int) -> Image.Image:
