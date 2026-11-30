@@ -230,7 +230,13 @@ def create_app(store: Store) -> FastAPI:
     # ---- projects ---------------------------------------------------------
     @app.get("/api/projects")
     def list_projects():
-        return store.list_projects()
+        out = store.list_projects()
+        for item in out:
+            try:
+                item["has_progress"] = store.has_progress(item["id"])
+            except (KeyError, ValueError, OSError):
+                item["has_progress"] = False
+        return out
 
     @app.post("/api/projects")
     async def create_project(file: UploadFile = File(...), name: str = Form("Untitled")):

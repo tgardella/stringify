@@ -123,3 +123,33 @@ table.stats th, table.stats td { text-align: left; padding: 6px 10px; border-bot
 table.stats td.num, table.stats th.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.stats tfoot td { font-weight: 600; }
 .notice { background: var(--bg); border-left: 4px solid var(--accent); padding: 8px 12px; border-radius: 4px; margin: 12px 0; }
+
+/* build mode */
+.build-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; font-size: 1.1rem; }
+.build-title { font-weight: 700; font-size: 1.3rem; }
+.build-start { color: var(--muted); flex: 1 1 auto; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--border); vertical-align: middle; }
+.swatch.big { width: 26px; height: 26px; }
+.build-main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .build-main { grid-template-columns: 1fr; } }
+.build-pins { display: flex; align-items: baseline; justify-content: center; gap: .25em; font-size: clamp(3rem, 12vw, 7rem); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.build-pins .arrow, .build-pins .nxt { color: var(--muted); }
+.build-pins .cur { color: var(--accent); }
+.build-counter { text-align: center; color: var(--muted); margin-bottom: 12px; }
+.build-end { text-align: center; padding: 12px 0; font-size: 1.15rem; }
+.build-controls { display: flex; gap: 12px; margin-top: 12px; }
+.build-controls button.big { flex: 1; font-size: 1.5rem; padding: 18px 10px; }
+.build-strip { display: flex; gap: 6px; overflow-x: auto; scroll-behavior: smooth; padding: 4px 0; }
+.build-strip .chip { flex: none; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.build-strip .chip.done { opacity: .35; }
+.build-strip .chip.current { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
+.build-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.build-saved { min-width: 70px; font-size: .85rem; color: var(--ok); }
+.build-drawer { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); max-height: 320px; overflow-y: auto; }
+.build-drawer .row { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.build-drawer .row.cur { background: var(--bg); font-weight: 600; }
+.build-drawer .nm { flex: 1; }
+.build-drawer .rng { color: var(--muted); font-size: .85rem; }
+.build-drawer .ck { width: 1.2em; color: var(--ok); font-weight: 700; }
+.build-diagram { display: flex; justify-content: center; }
+.build-canvas { max-width: 100%; border-radius: 50%; border: 1px solid var(--border); }

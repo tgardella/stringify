@@ -2,6 +2,7 @@
 // To add a screen: write a module that exports render(root, params) and add one line to ROUTES.
 import * as setup from "/static/setup.js";
 import * as review from "/static/review.js";
+import * as build from "/static/build.js";
 
 // ---- helpers shared by all screens -----------------------------------------
 
@@ -100,14 +101,9 @@ async function renderProjects(root) {
       el("div", { class: "meta" }, "Updated ", isNaN(when) ? p.updated : when.toLocaleString()),
       el("div", { class: "actions" },
         el("a", { class: "btn primary", href: `#/p/${p.id}/setup` }, "Open"),
-        // Task 12 adds a "Resume building" button here for approved projects.
+        p.has_progress ? el("a", { class: "btn", href: `#/p/${p.id}/build` }, "Resume building") : null,
         dup)));
   }
-}
-
-function comingSoon(title) {
-  return { render(root) { root.replaceChildren(el("h1", {}, title), el("p", { class: "lead" }, "Coming soon."),
-    el("p", {}, el("a", { href: "#/" }, "Back to projects"))); } };
 }
 
 // ---- router ----------------------------------------------------------------
@@ -116,7 +112,7 @@ function comingSoon(title) {
 const ROUTES = {
   setup,
   review,
-  build: comingSoon("Build"),     // Task 12
+  build,
 };
 
 let cleanup = null;

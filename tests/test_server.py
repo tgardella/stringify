@@ -200,3 +200,11 @@ def test_suggest_job(client, pid):
     assert j["state"] == "done", j
     assert 1 <= len(j["palette"]) <= 2 and {"name", "hex"} <= set(j["palette"][0])
     assert j["total"] > 0
+
+
+def test_list_projects_has_progress(client, pid):
+    item = next(p for p in client.get("/api/projects").json() if p["id"] == pid)
+    assert item["has_progress"] is False
+    client.put(f"/api/projects/{pid}/progress", json={"chunk": 1, "step": 2})
+    item = next(p for p in client.get("/api/projects").json() if p["id"] == pid)
+    assert item["has_progress"] is True
