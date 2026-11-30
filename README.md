@@ -41,7 +41,7 @@ The same **Review plan** and **Build** buttons are at the top of the setup scree
 - **Board background** - the color of the board behind the thread: white or black. Light areas of the photo are left as bare board when it is white (dark areas when it is black).
 - **Thread width** - how thick the thread looks, in mm. Rough guide: T135 / Tex 135 is about 0.41 mm; size 277 / Tex 270 is about 0.58 mm (estimate; measure yours if you can).
 - **Total lines** - the *maximum* number of lines. It may stop earlier if more lines would not improve the picture.
-- **Lines per color turn** - how many lines of one color are wound before switching to the next color.
+- **Max lines per color turn** - how the colors take turns, not how many lines each gets. The app winds up to this many lines of one color, then picks whichever color helps the picture most next (it may be the same color, which just continues). It decides each color's total from your photo and never forces a color to reach a count. Smaller = more thread changes but finer layering; larger = fewer pauses.
 - **Minimum pin skip** (under advanced settings) - the smallest jump allowed between pins. Raising it avoids short, boring lines along the edge. 0 = auto.
 - **Cell size** (advanced) - resolution of the internal simulation in mm. Smaller is more accurate but slower.
 - **Lookahead** (advanced) - how many lines ahead it considers when picking each line. Higher can look better but is slower.

@@ -16,8 +16,8 @@ const BASIC_FIELDS = [
     help: "T135 ≈ 0.41 mm · size 277 ≈ 0.58 mm (est.)" },
   { key: "target_lines", label: "Total lines", unit: "", step: 100, min: 1, int: true,
     help: "How many strings to place in all. More lines means more detail and more work." },
-  { key: "chunk_size", label: "Lines per color turn", unit: "", step: 1, min: 1, int: true,
-    help: "Each color is wound this many lines at a time before switching to the next color." },
+  { key: "chunk_size", label: "Max lines per color turn", unit: "", step: 1, min: 1, int: true,
+    help: "How the colors take turns, not how many each gets: the app winds up to this many lines of one color, then picks whichever color helps most next. It decides each color's total from your photo. Smaller = more thread changes but finer layering." },
 ];
 const ADVANCED_FIELDS = [
   { key: "cell_mm", label: "Cell size", unit: "mm", step: 0.05, min: 0.1, int: false,
