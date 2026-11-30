@@ -1,0 +1,94 @@
+"""Settings and thread color definitions."""
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, fields
+
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+class SettingsError(ValueError):
+    """Raised when settings are invalid."""
+
+
+@dataclass
+class ThreadColor:
+    name: str
+    hex: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.hex, str) or not _HEX_RE.match(self.hex):
+            raise ValueError(f"invalid hex color: {self.hex!r} (expected #RRGGBB)")
+        self.hex = self.hex.upper()
+
+
+@dataclass
+class Crop:
+    """Circular crop in source-image pixels."""
+    cx: float
+    cy: float
+    r: float
+
+
+@dataclass
+class Settings:
+    diameter_mm: float = 500.0
+    num_pins: int = 288
+    board: str = "white"
+    thread_width_mm: float = 0.41
+    cell_mm: float = 1.75
+    target_lines: int = 2000
+    chunk_size: int = 60
+    min_pin_skip: int = 0
+    brightness: float = 0.0
+    contrast: float = 1.0
+    gamma: float = 1.0
+    lookahead: int = 3
+
+    def grid_size(self) -> int:
+        return round(self.diameter_mm / self.cell_mm)
+
+    def width_cells(self) -> float:
+        return self.thread_width_mm / self.cell_mm
+
+    def effective_min_skip(self) -> int:
+        if self.min_pin_skip == 0:
+            return max(1, self.num_pins // 12)
+        return self.min_pin_skip
+
+    def board_hex(self) -> str:
+        return "#000000" if self.board == "black" else "#FFFFFF"
+
+    def validate(self) -> None:
+        if self.board not in ("black", "white"):
+            raise SettingsError("board must be 'black' or 'white'")
+        if self.num_pins < 3:
+            raise SettingsError("num_pins must be >= 3")
+        for name in ("diameter_mm", "thread_width_mm", "cell_mm"):
+            if not getattr(self, name) > 0:
+                raise SettingsError(f"{name} must be > 0")
+        for name in ("target_lines", "chunk_size"):
+            if getattr(self, name) < 1:
+                raise SettingsError(f"{name} must be >= 1")
+        if self.min_pin_skip < 0:
+            raise SettingsError("min_pin_skip must be >= 0")
+        if self.lookahead < 1:
+            raise SettingsError("lookahead must be >= 1")
+        if self.effective_min_skip() > self.num_pins // 2:
+            raise SettingsError("min_pin_skip too large: no legal line exists")
+        if not self.gamma > 0:
+            raise SettingsError("gamma must be > 0")
+        if not self.contrast > 0:
+            raise SettingsError("contrast must be > 0")
+        if not -1 <= self.brightness <= 1:
+            raise SettingsError("brightness must be in [-1, 1]")
+        if self.grid_size() < 2:
+            raise SettingsError("grid too small")
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Settings":
+        names = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in names})
