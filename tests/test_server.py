@@ -138,6 +138,25 @@ def test_progress_conflict_and_confirm(client, pid):
     assert client.get(f"/api/projects/{pid}/progress").json() == {"chunk": 0, "step": 0}
 
 
+def test_confirmed_regenerate_cancel_keeps_progress_and_result(client, pid):
+    assert run_generate(client, pid)["state"] == "done"
+    client.put(f"/api/projects/{pid}/progress", json={"chunk": 2, "step": 3})
+    client.put(f"/api/projects/{pid}", json={"settings": {"target_lines": 100000, "chunk_size": 100}})
+    jid = client.post(f"/api/projects/{pid}/generate?confirm=true").json()["job_id"]
+    client.post(f"/api/jobs/{jid}/cancel")
+    assert wait(client, jid)["state"] == "cancelled"
+    assert client.get(f"/api/projects/{pid}/progress").json() == {"chunk": 2, "step": 3}
+    assert client.get(f"/api/projects/{pid}/result").status_code == 200
+
+
+def test_cross_origin_and_host_protection(client, pid):
+    url = f"/api/projects/{pid}/progress"
+    body = {"chunk": 1, "step": 1}
+    assert client.put(url, json=body, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert client.put(url, json=body, headers={"Origin": "http://testserver"}).status_code == 200
+    assert client.get("/api/inventory", headers={"Host": "evil.example"}).status_code == 400
+
+
 def test_progress_validation_and_persistence(client, store, pid):
     assert client.put(f"/api/projects/{pid}/progress", json={"chunk": -1, "step": 0}).status_code == 400
     assert client.put(f"/api/projects/{pid}/progress", json={"chunk": "a", "step": 0}).status_code == 400

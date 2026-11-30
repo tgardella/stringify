@@ -9,8 +9,12 @@ from pathlib import Path
 
 import numpy as np
 from fastapi import Body, FastAPI, HTTPException, UploadFile, File, Form
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from urllib.parse import urlsplit
 from PIL import Image
 
 from .color import linear_to_srgb
@@ -93,6 +97,18 @@ def _upscale(img: Image.Image) -> Image.Image:
 
 def create_app(store: Store) -> FastAPI:
     app = FastAPI(title="Stringify")
+
+    @app.middleware("http")
+    async def same_origin_only(request: Request, call_next):
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            origin = request.headers.get("origin")
+            if origin is not None and urlsplit(origin).netloc != request.headers.get("host", ""):
+                return JSONResponse({"detail": "cross-origin request rejected"}, status_code=403)
+        return await call_next(request)
+
+    # added last so it runs first (outermost)
+    app.add_middleware(TrustedHostMiddleware,
+                       allowed_hosts=["localhost", "127.0.0.1", "testserver"])
     pool = ThreadPoolExecutor(max_workers=1)
     jobs: dict[str, dict] = {}
     lock = threading.Lock()
@@ -175,6 +191,7 @@ def create_app(store: Store) -> FastAPI:
                     job["state"] = "cancelled"
                 return
             store.save_result(pid, result)
+            store.reset_progress(pid)
             with lock:
                 job["done"] = result.total_lines()
                 job["lines_per_color"] = result.lines_per_color()
@@ -283,7 +300,6 @@ def create_app(store: Store) -> FastAPI:
             if store.has_progress(pid):
                 if not confirm:
                     raise HTTPException(409, "progress_exists")
-                store.reset_progress(pid)
 
         return {"job_id": start_job(pid, "generate", generate_fn(pid), before)}
 
