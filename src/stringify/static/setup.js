@@ -58,24 +58,38 @@ export async function render(root, params) {
   function setStatus(text, cls = "") { status.textContent = text; status.className = "status " + cls; }
   function scheduleSave() {
     dirty = true;
+    edits++;
     setStatus("Saving…");
     clearTimeout(saveTimer);
     saveTimer = setTimeout(save, 500);
   }
-  async function save() {
-    clearTimeout(saveTimer);
-    if (!dirty) return true;
+  let inflight = null;     // promise of the PUT currently running
+  let lastOk = true;       // did the most recent PUT succeed?
+  let edits = 0;           // bumped on every edit; lets us spot edits made during a PUT
+  async function put() {
     dirty = false;
+    const seq = edits;
     try {
       const p = await api("PUT", `/api/projects/${pid}`, {
         name: state.name, crop: state.crop, settings: state.settings, palette: state.palette });
-      state.crop = { ...p.crop };       // the server may have clamped it
+      lastOk = true;
+      if (edits === seq) state.crop = { ...p.crop };   // adopt the server's clamped crop only if untouched since
       if (alive) { setStatus("Saved", "ok"); drawCropper(); }
       return true;
     } catch (err) {
+      lastOk = false;
       if (alive) setStatus(err.message, "error");
       return false;
     }
+  }
+  /** Resolves true only when the server holds the current state. */
+  async function save() {
+    clearTimeout(saveTimer);
+    if (inflight) await inflight;
+    if (!dirty && lastOk) return true;
+    if (inflight) return save();
+    inflight = put();
+    try { return await inflight; } finally { inflight = null; }
   }
 
   // ---- header ----------------------------------------------------------
@@ -142,8 +156,10 @@ export async function render(root, params) {
     ctx.textAlign = "center";
     ctx.fillStyle = "#ff5a4f";
     ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 3 * dpr;
-    ctx.strokeText("1", cx, cy - r - 8 * dpr);
-    ctx.fillText("1", cx, cy - r - 8 * dpr);
+    let ly = cy - r - 8 * dpr;
+    if (ly < 14 * dpr) ly = cy - r + 20 * dpr;   // no room above: draw inside the ring
+    ctx.strokeText("1", cx, ly);
+    ctx.fillText("1", cx, ly);
     // resize handle on the right edge
     ctx.fillStyle = "#ffffff";
     ctx.strokeStyle = "#2f6f6a"; ctx.lineWidth = 3 * dpr;
@@ -356,14 +372,17 @@ export async function render(root, params) {
       if (!(await save())) throw new Error("Fix the problem shown at the top first.");
       const { job_id } = await api("POST", `/api/projects/${pid}/suggest`, { k });
       await new Promise((resolve, reject) => {
+        let busy = false;   // a slow poll must not overlap the next tick
         const t = setInterval(async () => {
+          if (busy) return;
+          busy = true;
           try {
             const j = await api("GET", `/api/jobs/${job_id}`);
             if (!alive) { clearInterval(t); timers.delete(t); resolve(); return; }
             if (j.state === "done") {
               clearInterval(t); timers.delete(t);
               state.palette = j.palette.map((c) => ({ ...c }));
-              drawPalette(); dirty = true; await save();
+              drawPalette(); edits++; dirty = true; await save();
               suggestMsg.textContent = "Done. Adjust the colors below if you like.";
               resolve();
             } else if (j.state === "error" || j.state === "cancelled") {
@@ -373,6 +392,7 @@ export async function render(root, params) {
               suggestMsg.textContent = `Testing colors… ${j.done}/${j.total}`;
             }
           } catch (err) { clearInterval(t); timers.delete(t); reject(err); }
+          finally { busy = false; }
         }, 1000);
         timers.add(t);
       });
