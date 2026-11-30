@@ -62,6 +62,14 @@ def test_static_index(client):
     assert r.status_code == 200 and 'id="app"' in r.text
 
 
+def test_static_index_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and 'id="app"' in r.text
+    assert 'type="module"' in r.text and "/static/app.js" in r.text
+    for path in ("/static/app.js", "/static/setup.js", "/static/style.css"):
+        assert client.get(path).status_code == 200, path
+
+
 def test_inventory_roundtrip(client):
     inv = client.get("/api/inventory").json()
     assert inv[0]["name"] == "Black"
