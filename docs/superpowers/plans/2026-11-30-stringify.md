@@ -482,11 +482,12 @@ A finished generate job saves the result through `Store.save_result`.
 ### Task 13: Launcher, README, end-to-end check, push
 
 **Files:**
-- Create: `src/stringify/__main__.py`, `README.md`
+- Create: `src/stringify/__main__.py`, `README.md`, `Stringify.command`
 
 **Interfaces:** `__main__.main()` parses `--port` (default 8765), `--home` and `--no-browser`, starts uvicorn with `create_app(Store(home))` and opens `http://127.0.0.1:<port>/`. It binds only to 127.0.0.1.
 
-- [ ] **Step 1: Write README** (install with venv + `pip install -e .`, run `python -m stringify`, where data lives, a short explanation of the algorithm and of the settings, plus thread sizes).
+- [ ] **Step 0: Double-click launcher** `Stringify.command` (repo root, `chmod +x`, committed with the executable bit). The owner opens the app months apart and must not need to remember any steps. Behavior: `cd` to the script's own directory. If `.venv` is missing, or `pyproject.toml` is newer than `.venv/.installed`, create the venv with `python3 -m venv .venv`, run `pip install -e .`, and touch `.venv/.installed`, printing "First-time setup, this takes a minute…". If `python3` is not found, print how to install it (python.org) and wait for Enter. Otherwise, run `.venv/bin/python -m stringify`, which opens the browser. If the port is already in use (the app is already running), just open the browser to it. Print "Close this window to quit Stringify." Manual check: delete `.venv`, double-click the file in Finder, and confirm setup runs and the browser opens. Double-click it a second time while it's running and confirm it just opens the browser.
+- [ ] **Step 1: Write README** (top section: "To open: double-click `Stringify.command`". Then the manual install with venv + `pip install -e .`, running `python -m stringify`, where data lives, a short explanation of the algorithm and of the settings, plus thread sizes).
 - [ ] **Step 2: Full test run.** `pytest -q` → all pass.
 - [ ] **Step 3: End-to-end smoke:** run the app, then do the full flow with a real photo at 288 pins / 2000 lines / 3 colors. Record the generation time in the README.
 - [ ] **Step 4: Commit and push** `git push -u origin build-v1`, then open a PR to `main` on `tgardella/stringify`.
