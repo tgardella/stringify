@@ -323,3 +323,20 @@ def test_delete_blocked_while_generating(client, pid):
 def test_status_reports_start_and_busy(client):
     j = client.get("/api/status").json()
     assert j["started"] > 0 and j["busy"] is False
+
+
+def test_separation_endpoint_and_method_settings(client, pid):
+    p = client.get(f"/api/projects/{pid}").json()
+    s = dict(p["settings"], method="separate", sep_colors=3, sep_strict=0.5, focus=0.5, detail=0.2)
+    r = client.put(f"/api/projects/{pid}", json={"settings": s})
+    assert r.status_code == 200
+    m = client.get(f"/api/projects/{pid}/separation").json()
+    assert len(m["colors"]) == len(m["assign"]) == len(m["share"]) <= 3
+    assert m["image"].startswith("data:image/png;base64,")
+    s["sep_assign"] = [-1] * len(m["colors"])
+    assert client.put(f"/api/projects/{pid}", json={"settings": s}).status_code == 200
+    assert client.get(f"/api/projects/{pid}/separation").json()["assign"] == s["sep_assign"]
+    bad = dict(s, method="nope")
+    assert client.put(f"/api/projects/{pid}", json={"settings": bad}).status_code == 400
+    bad = dict(s, sep_assign="x")
+    assert client.put(f"/api/projects/{pid}", json={"settings": bad}).status_code == 400
