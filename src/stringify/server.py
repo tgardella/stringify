@@ -32,7 +32,7 @@ MIN_PREVIEW_PX = 600
 
 _INT_FIELDS = {"num_pins", "target_lines", "chunk_size", "min_pin_skip", "lookahead", "sep_colors"}
 _FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "contrast", "gamma", "density",
-                 "focus", "focus_x", "focus_y", "focus_r", "detail"}
+                 "focus", "focus_x", "focus_y", "focus_r", "detail", "sep_strict"}
 
 
 def _bad(msg: str) -> HTTPException:

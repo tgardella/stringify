@@ -55,6 +55,7 @@ class Settings:
     method: str = "blend"
     sep_colors: int = 0     # photo colours for separation; 0 = threads + 1
     sep_assign: list = field(default_factory=list)  # thread index per photo colour, -1 = board; [] = auto
+    sep_strict: float = 0.3  # 0..1 how strongly each thread is kept inside its assigned areas
 
     def grid_size(self) -> int:
         return round(self.diameter_mm / self.cell_mm)
@@ -97,7 +98,7 @@ class Settings:
             raise SettingsError("brightness must be in [-1, 1]")
         if self.grid_size() < 2:
             raise SettingsError("grid too small")
-        for name in ("focus", "detail"):
+        for name in ("focus", "detail", "sep_strict"):
             if not 0 <= getattr(self, name) <= 1:
                 raise SettingsError(f"{name} must be between 0 and 1")
         if not (-1 <= self.focus_x <= 1 and -1 <= self.focus_y <= 1):
