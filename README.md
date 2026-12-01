@@ -47,6 +47,8 @@ The same **Review plan** and **Build** buttons are at the top of the setup scree
 - **Cell size** (Advanced) - how big an area the planner blends together, like your eye does from across the room. Keep it at least 3x the thread width: 1.2-2 mm for 0.41 mm thread (1.5 mm is a good default). Smaller is NOT sharper: when one thread nearly fills a cell, the planner cannot make in-between tones and faces come out flat and washed out. The setup screen warns you if it is too small.
 - **Lookahead** (advanced) - how many lines ahead it considers when picking each line. Higher can look better but is slower.
 - **Brightness / Contrast / Gamma** (Image adjustments) - adjust the photo before it is turned into thread. The photo and a round preview update live as you drag, and "Reset adjustments" puts them back. Try more contrast for flat photos.
+- **Detail focus** - spend more lines where it matters, like a face. Raise **Focus strength** (areas inside the dashed blue circle count up to 4x more, fading to normal at its edge) and/or **Detail boost** (sharpens fine detail inside the circle; the round preview shows it). Then drag the dashed circle on the photo onto the face and drag its blue handle to resize. Both at 0% = off.
+- **Planner** - **Blend** (default) lets every thread go anywhere and mixes them to match the photo as closely as possible. **Color separation** is the hands-on alternative: the app splits your framed photo into a few main colors (**Photo colors**, 0 = threads + 1) and matches each to a thread or to the bare board. Change any match in the list (e.g. wall -> Board, shadows -> Black, skin -> Salmon); the round picture shows your photo re-drawn in those threads, which is what the plan aims for. **Keep threads in their areas** sets how strongly each thread stays where you put it (30% is a good start). Lines are straight, so they still cross other areas a little. Expect bolder, poster-like color areas instead of Blend's smooth mixing.
 
 ## Where your data lives
 
@@ -83,7 +85,7 @@ Regenerating a plan clears its approval and deletes the old instructions file, s
 
 ## How it works
 
-It builds a target image from your crop, then repeatedly picks the single line (between two pins) that most reduces the difference to the target. Every candidate is tried against a simulated render where threads layer over each other like real thread, and the difference is measured in CIELAB color space, which matches how eyes see color. Lines are laid in chunks of one color at a time, and each thread continues from the pin where it last stopped, so you only ever hold one end of each color.
+It builds a target image from your crop, then repeatedly picks the single line (between two pins) that most reduces the difference to the target. Every candidate is tried against a simulated render where threads layer over each other like real thread, and the difference is measured in CIELAB color space, which matches how eyes see color. With Color separation, the target is your photo re-drawn in the threads you assigned, and each thread pays an extra cost for crossing areas that belong to other threads. Lines are laid in chunks of one color at a time, and each thread continues from the pin where it last stopped, so you only ever hold one end of each color.
 
 ## Running it by hand
 

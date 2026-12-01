@@ -1,7 +1,7 @@
 # Detail Focus and Color Separation — Design
 
 Date: 2026-11-30
-Status: Draft for approval
+Status: Approved; built (see Implementation notes)
 
 ## Why
 
@@ -87,3 +87,20 @@ if the count changes, assignments reset to automatic.
 2. Color separation engine + tests; prototype comparison against Blend on the owner's photo.
 3. UI: focus circle and sliders; planner choice; photo-color → thread table; separation map.
 4. README, review, PR.
+
+## Implementation notes (decided while building)
+
+- **Separation planning changed after prototyping.** The per-thread residual planner described
+  above was built and tested on the owner's photo first, and it looked bad: straight lines from
+  the rim must cross other areas, and with each layer planned on its own nothing re-covered
+  those crossings, so a haze of the big-area thread covered everything. The shipped version
+  builds the *separated image* (each area re-drawn as board + its assigned thread, keeping its
+  shading) and runs the existing layered Blend optimiser on it, with a per-thread cost for
+  covering cells owned by other threads/the board (`sep_strict`, default 30%). Turn order is
+  therefore picked by the optimiser's lookahead (still interleaved chunks, continuous threads),
+  not the proportional round-robin. The review "as the optimizer sees it" image shows the
+  separated image.
+- Auto-matching prefers a thread over "Board" on ties, so e.g. Black on a black board owns the
+  dark areas and can re-cover stray crossings there.
+- Focus: weight = 1 + 3 x strength x (1 - d^2)^2 inside the focus circle; detail boost is an
+  unsharp mask (radius ~g/160 cells, amount 1.5 x detail) faded by the same bump.
