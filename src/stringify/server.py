@@ -1,5 +1,6 @@
 """FastAPI server: project API, background generation/suggestion jobs, static front end."""
 from __future__ import annotations
+import time
 
 import io
 import secrets
@@ -245,6 +246,15 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
         return fn
 
     # ---- inventory --------------------------------------------------------
+    started = time.time()
+
+    @app.get("/api/status")
+    def status():
+        """Lets the launcher tell whether this server predates the code on disk."""
+        with lock:
+            busy = any(j["state"] in ("running", "queued") for j in jobs.values())
+        return {"started": started, "busy": busy}
+
     @app.get("/api/inventory")
     def get_inventory():
         return [{"name": c.name, "hex": c.hex} for c in store.load_inventory()]

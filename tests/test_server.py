@@ -318,3 +318,8 @@ def test_delete_blocked_while_generating(client, pid):
     if client.get(f"/api/jobs/{job}").json()["state"] in ("running", "queued"):
         assert r.status_code == 409
     client.post(f"/api/jobs/{job}/cancel")
+
+
+def test_status_reports_start_and_busy(client):
+    j = client.get("/api/status").json()
+    assert j["started"] > 0 and j["busy"] is False

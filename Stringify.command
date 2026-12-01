@@ -10,14 +10,52 @@ pause() {
   read -r -p "Press Enter to close this window."
 }
 
+# Newest modification time of the app's code (seconds since 1970).
+code_mtime() {
+  find src -type f \( -name '*.py' -o -name '*.js' -o -name '*.css' -o -name '*.html' \) -print0 \
+    | xargs -0 stat -f %m | sort -n | tail -1
+}
+
+# Stop the Stringify server listening on our port (only if it really is Stringify).
+stop_running() {
+  for pid in $(lsof -ti tcp:8765 -sTCP:LISTEN 2>/dev/null); do
+    if ps -p "$pid" -o command= | grep -q -- "-m stringify"; then
+      kill "$pid" 2>/dev/null
+    fi
+  done
+  for _ in $(seq 1 50); do   # wait up to 10 s for the port to free up
+    curl -s --max-time 1 -o /dev/null "$URL" || return 0
+    sleep 0.2
+  done
+  return 1
+}
+
 # Something already on the port?
 if curl -s --max-time 2 -o /dev/null "$URL"; then
-  if curl -sf --max-time 2 -o /dev/null "${URL}api/inventory"; then
-    open "$URL"   # Stringify is already running
+  if ! curl -sf --max-time 2 -o /dev/null "${URL}api/inventory"; then
+    pause "Port 8765 is used by another program. Quit that program (or restart your Mac) and double-click this file again."
+    exit 1
+  fi
+  # Stringify is already running. Is it older than the code in this folder?
+  status_json=$(curl -sf --max-time 2 "${URL}api/status" || echo '{}')
+  started=$(printf '%s' "$status_json" | sed -n 's/.*"started": *\([0-9.]*\).*/\1/p' | cut -d. -f1)
+  busy=$(printf '%s' "$status_json" | grep -q '"busy": *true' && echo yes || echo no)
+  started=${started:-0}
+  if [ "$(code_mtime)" -le "$started" ]; then
+    open "$URL"   # up to date: just show it
     exit 0
   fi
-  pause "Port 8765 is used by another program. Quit that program (or restart your Mac) and double-click this file again."
-  exit 1
+  echo "An older copy of Stringify is still running. Restarting it so you get the latest version."
+  if [ "$busy" = yes ] || [ "$started" -eq 0 ]; then
+    echo
+    echo "It may be generating a plan right now. Restarting will cancel that."
+    read -r -p "Type r and press Enter to restart now, or just press Enter to keep using the old copy: " ans
+    if [ "$ans" != r ] && [ "$ans" != R ]; then
+      open "$URL"
+      exit 0
+    fi
+  fi
+  stop_running || { pause "Couldn't stop the old copy. Restart your Mac, then double-click this file again."; exit 1; }
 fi
 
 PY=""
