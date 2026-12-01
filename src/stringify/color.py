@@ -32,6 +32,15 @@ def hex_to_linear(hex: str) -> np.ndarray:
     return srgb_to_linear(hex_to_srgb(hex))
 
 
+# Threads with less color than this (CIELAB chroma) count as neutral: black, white, greys.
+NEUTRAL_CHROMA = 12.0
+
+
+def is_neutral(hex: str) -> bool:
+    _, a, b = linear_to_lab(hex_to_linear(hex))
+    return float(np.hypot(a, b)) <= NEUTRAL_CHROMA
+
+
 def linear_to_lab(a) -> np.ndarray:
     a = np.asarray(a, dtype=np.float64)
     t = (a @ _M.T) / _WHITE

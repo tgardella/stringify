@@ -176,8 +176,9 @@ export async function render(root, params) {
   function adjustedImage(w, h) {
     const st = state.settings;
     const b = +st.brightness || 0, c = +st.contrast || 1, g = +st.gamma || 1;
-    if (b === 0 && c === 1 && g === 1) return img;
-    const key = `${w}x${h}|${b}|${c}|${g}`;
+    const bw = st.method === "bw";
+    if (b === 0 && c === 1 && g === 1 && !bw) return img;
+    const key = `${w}x${h}|${b}|${c}|${g}|${bw}`;
     if (adjCache.key !== key) {
       const ac = adjCache.canvas;
       ac.width = w; ac.height = h;
@@ -187,6 +188,7 @@ export async function render(root, params) {
       const px = data.data, lut = adjustLUT(b, c, g);
       for (let i = 0; i < px.length; i += 4) {
         px[i] = lut[px[i]]; px[i + 1] = lut[px[i + 1]]; px[i + 2] = lut[px[i + 2]];
+        if (bw) px[i] = px[i + 1] = px[i + 2] = Math.round(0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
       }
       actx.putImageData(data, 0, 0);
       adjCache.key = key;
@@ -376,6 +378,7 @@ export async function render(root, params) {
     t.drawImage(src, (c.cx - c.r) * s, (c.cy - c.r) * s, 2 * c.r * s, 2 * c.r * s, 0, 0, S, S);
     t.restore();
     const st = state.settings;
+    if (st.method === "bw") previewLevels(t, S);
     if (+st.detail > 0) previewDetail(t, S, st);
     if (focusOn()) {
       t.save();
@@ -383,6 +386,25 @@ export async function render(root, params) {
       t.beginPath(); t.arc(S / 2 + st.focus_x * S / 2, S / 2 + st.focus_y * S / 2, st.focus_r * S / 2, 0, Math.PI * 2); t.stroke();
       t.restore();
     }
+  }
+  // Black & white auto-levels (like imageprep.bw_levels): darkest ~1% -> black, lightest ~1% -> white.
+  function previewLevels(t, S) {
+    const data = t.getImageData(0, 0, S, S), px = data.data, hist = new Uint32Array(256);
+    let n = 0;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      if ((x + 0.5 - S / 2) ** 2 + (y + 0.5 - S / 2) ** 2 > (S / 2 - 1) ** 2) continue;
+      hist[px[(y * S + x) * 4]]++; n++;
+    }
+    let lo = 0, hi = 255, acc = 0;
+    for (; lo < 255 && (acc += hist[lo]) < n * 0.01; lo++);
+    acc = 0;
+    for (; hi > 0 && (acc += hist[hi]) < n * 0.01; hi--);
+    if (hi - lo < 3) return;
+    for (let i = 0; i < px.length; i += 4) {
+      const v = Math.max(0, Math.min(255, Math.round((px[i] - lo) * 255 / (hi - lo))));
+      px[i] = px[i + 1] = px[i + 2] = v;
+    }
+    t.putImageData(data, 0, 0);
   }
   // Same unsharp mask as imageprep.detail_boost, scaled to the preview's size.
   const blurCanvas = document.createElement("canvas");
@@ -462,6 +484,7 @@ export async function render(root, params) {
   function drawPalette() {
     const key = state.palette.map((c) => c.hex).join(",");
     if (key !== lastPaletteKey) { state.settings.sep_assign = []; lastPaletteKey = key; }
+    if (typeof checkBw === "function") checkBw();
     paletteChips.replaceChildren(...(state.palette.length ? state.palette.map((c, i) =>
       el("span", { class: "chip" }, dotEl(c.hex), c.name,
         el("button", { type: "button", "aria-label": `Remove ${c.name}`, title: "Remove from palette",
@@ -658,7 +681,7 @@ export async function render(root, params) {
       const target = m.assign[j] < 0 ? (state.settings.board === "black" ? "#000000" : "#FFFFFF") : state.palette[m.assign[j]]?.hex;
       return el("div", { class: "sep-row" },
         el("span", { class: "dot big", style: `background:${hex}`, title: `Photo color ${hex}` }),
-        el("span", { class: "sep-share" }, `${Math.round(m.share[j] * 100)}%`),
+        el("span", { class: "sep-share", title: "How much of the picture is this photo color (not how many lines it will get)" }, `${Math.round(m.share[j] * 100)}%`),
         el("span", { class: "sep-arrow", "aria-hidden": "true" }, "→"),
         el("span", { class: "dot big", style: `background:${target}` }),
         sel,
@@ -669,15 +692,41 @@ export async function render(root, params) {
     const mk = (val, text) => el("label", {},
       el("input", { type: "radio", name: "method", value: val, checked: state.settings.method === val,
         onchange: () => { state.settings.method = val; showMethod(); scheduleSave(); } }), text);
-    return el("div", { class: "toggle" }, mk("blend", "Blend"), mk("separate", "Color separation"));
+    return el("div", { class: "toggle" }, mk("blend", "Blend"), mk("separate", "Color separation"), mk("bw", "Black & white"));
   }
+  const bwBox = el("div", { class: "sep-box" });
+  const bwWarn = el("p", { class: "warn hidden", role: "status" });
+  const isNeutral = (hex) => {
+    const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return Math.max(...v) - Math.min(...v) <= 24;
+  };
+  function checkBw() {
+    const colored = state.palette.filter((c) => !isNeutral(c.hex));
+    const on = state.settings.method === "bw" && colored.length > 0;
+    bwWarn.classList.toggle("hidden", !on);
+    if (on) bwWarn.replaceChildren(
+      `Black & white works with black, white and grey threads. ${colored.map((c) => c.name).join(", ")} will show as color in the result. `,
+      el("button", { type: "button", class: "small", onclick: useNeutrals }, "Use my neutral threads instead"));
+  }
+  function useNeutrals() {
+    const board = state.settings.board === "black" ? "#000000" : "#FFFFFF";
+    state.palette = state.inventory.filter((c) => isNeutral(c.hex) && c.hex.toUpperCase() !== board)
+      .map((c) => ({ name: c.name, hex: c.hex.toUpperCase() }));
+    drawPalette(); scheduleSave();
+  }
+  bwBox.append(
+    el("p", { class: "hint" }, "The photo is read as greys only, then stretched so its darkest part is black and its lightest part is white (the photo above shows this). Use black, white and/or grey threads: on a white board, Black (+ Grey) builds the shadows; on a black board, White (+ Grey) builds the highlights. \"Suggest colors\" only picks neutral threads in this mode."),
+    bwWarn);
   function showMethod() {
-    const sep = state.settings.method === "separate";
-    sepBox.classList.toggle("hidden", !sep);
-    if (sep) refreshSeparation();
+    const m = state.settings.method;
+    sepBox.classList.toggle("hidden", m !== "separate");
+    bwBox.classList.toggle("hidden", m !== "bw");
+    checkBw();
+    drawCropper();
+    if (m === "separate") refreshSeparation();
   }
   sepBox.append(
-    el("p", { class: "hint" }, "The app finds the main colors in your framed photo and matches each one to a thread, or to the bare board. Change any match below. The picture shows your photo re-drawn in those threads, which is what the plan will aim for. Lines still cross other areas (they're straight), so expect some mixing."),
+    el("p", { class: "hint" }, "The app finds the main colors in your framed photo and matches each one to a thread, or to the bare board. The % is how much of the picture each photo color covers (not a line count). Change any match below; an area you give a different thread is drawn in that thread, keeping its light and dark detail. The picture shows your photo re-drawn in those threads, which is what the plan will aim for. Lines still cross other areas (they're straight), so expect some mixing."),
     el("div", { class: "sep-layout" },
       el("div", {},
         el("label", { class: "field" },
@@ -693,8 +742,8 @@ export async function render(root, params) {
   const plannerPanel = el("section", { class: "panel" },
     el("h2", {}, "4. Planner"),
     methodToggle(),
-    el("p", { class: "hint" }, "Blend: every thread may go anywhere; the planner mixes them to match the photo as closely as it can (best accuracy). Color separation: you decide which thread covers which part of the picture, for bolder, cleaner color areas."),
-    sepBox);
+    el("p", { class: "hint" }, "Blend: every thread may go anywhere; the planner mixes them to match the photo as closely as it can (best accuracy). Color separation: you decide which thread covers which part of the picture, for bolder, cleaner color areas. Black & white: the classic look, using only black, white and grey threads."),
+    sepBox, bwBox);
 
   // ---- generate --------------------------------------------------------
   const generateMsg = el("span", { class: "error", role: "alert" });

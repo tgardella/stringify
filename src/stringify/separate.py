@@ -20,6 +20,11 @@ from .imageprep import Target
 # belongs to another thread or the board, at 100% strictness. The default strictness (30%)
 # gives ~450, comparable to the error a clearly wrong color adds.
 OFF_AREA_COST_MAX = 1500.0
+# When the owner picks a thread for an area that isn't its natural match (e.g. near-black hair
+# -> Yellow), the area's typical pixel is drawn with at least this much of that thread, keeping
+# the light/dark variation around it. Otherwise a dark area mapped to a light thread on a black
+# board would ask for almost none of it.
+CHOSEN_MIN_COVERAGE = 0.6
 KMEANS_SAMPLE = 20000
 KMEANS_ITERS = 30
 
@@ -107,20 +112,26 @@ def _separate(target: Target, settings: Settings, palette: list[ThreadColor]):
     owner = np.full(labels.shape[0], -2, np.int32)          # -2 outside, -1 board, else thread
     inside = labels >= 0
     owner[inside] = np.array(assign, np.int32)[labels[inside]]
+    auto = auto_assign(centres, palette, settings.board_hex())
     board = hex_to_linear(settings.board_hex())
     lin = np.empty_like(target.lin)
     lin[:] = board
-    for t, th in enumerate(palette):
-        mine = owner == t
-        if not mine.any():
+    for j, t in enumerate(assign):
+        mine = labels == j
+        if t < 0 or not mine.any():
             continue
-        col = hex_to_linear(th.hex)
-        d = col - board
+        d = hex_to_linear(palette[t].hex) - board
         dd = float(d @ d)
         if dd < 1e-9:
             continue                                         # thread = board color
         # coverage that makes board*(1-c) + thread*c closest to the photo (linear light)
-        c = np.clip(((target.lin[mine] - board) @ d) / dd, 0.0, 1.0)
+        c = ((target.lin[mine] - board) @ d) / dd
+        if t != auto[j]:
+            # owner's choice: show the area in this thread, keeping its shading
+            centre = float(np.median(c))
+            if centre < CHOSEN_MIN_COVERAGE:
+                c = c + (CHOSEN_MIN_COVERAGE - centre)
+        c = np.clip(c, 0.0, 1.0)
         lin[mine] = board + c[:, None] * d
     outside = owner == -2
     lin[outside] = target.lin[outside]

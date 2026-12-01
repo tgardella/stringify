@@ -135,3 +135,23 @@ def test_blend_unchanged_by_separation_fields():
 def test_new_settings_validated(kw):
     with pytest.raises(SettingsError):
         _settings(**kw).validate()
+
+
+def test_owner_chosen_light_thread_on_dark_area_is_still_used():
+    # dark navy area on a black board, owner maps it to Yellow (auto would be the board/Black)
+    a = np.zeros((200, 200, 3), np.uint8)
+    a[:, :100] = (10, 10, 40)
+    a[:, 100:] = (220, 120, 90)
+    img = Image.fromarray(a)
+    yellow, salmon = ThreadColor("Yellow", "#E9C701"), ThreadColor("Salmon", "#F37059")
+    s = _settings(board="black", sep_colors=2)
+    t = _target(s, img)
+    c, labels = photo_colors(t, 2)
+    auto = auto_assign(c, [yellow, salmon], "#000000")
+    assert auto[0] != 0                                   # navy isn't naturally yellow
+    s2 = _settings(board="black", sep_colors=2, sep_assign=[0, 1])
+    sep, _ = prepare_separation(t, s2, [yellow, salmon])
+    navy = labels == 0
+    assert sep.lin[navy].mean() > 0.2                     # drawn in yellow, not left black
+    r = generate(t, s2, [yellow, salmon])
+    assert r.lines_per_color()[0] > 0.1 * r.total_lines()

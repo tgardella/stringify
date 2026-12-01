@@ -99,6 +99,22 @@ def detail_boost(rgb: np.ndarray, mask: np.ndarray, amount: float) -> np.ndarray
     return np.clip(sharp, 0.0, 1.0)
 
 
+BW_CLIP_PCT = 1.0   # black & white auto-levels: this % of the circle is allowed to clip at each end
+
+
+def bw_levels(lin: np.ndarray, inside: np.ndarray) -> np.ndarray:
+    """Black & white: keep only lightness, then stretch it so the darkest ~1% of the circle
+    is black and the lightest ~1% white (classic auto-levels, done on CIELAB L*)."""
+    y = lin @ np.array([0.2126729, 0.7151522, 0.0721750])
+    L = np.where(y > 216 / 24389, 116 * np.cbrt(y) - 16, y * 24389 / 27)
+    lo, hi = np.percentile(L[inside], [BW_CLIP_PCT, 100 - BW_CLIP_PCT]) if inside.any() else (0, 100)
+    if hi - lo > 1.0:
+        L = np.clip((L - lo) / (hi - lo) * 100.0, 0.0, 100.0)
+    f = (L + 16) / 116
+    y = np.where(f ** 3 > 216 / 24389, f ** 3, L * 27 / 24389)
+    return np.repeat(y[:, None], 3, axis=1).astype(np.float32)
+
+
 def build_target(img: Image.Image, crop: Crop, settings: Settings) -> Target:
     g = settings.grid_size()
     c = clamp_crop(crop, img.width, img.height)
@@ -113,6 +129,8 @@ def build_target(img: Image.Image, crop: Crop, settings: Settings) -> Target:
         rgb = detail_boost(rgb, focus_mask(g, settings.focus_x, settings.focus_y, settings.focus_r),
                            settings.detail)
     lin = srgb_to_linear(rgb).astype(np.float32).reshape(g * g, 3)
+    if settings.method == "bw":
+        lin = bw_levels(lin, circle_mask(g) > 0)
     lab = np.asarray(linear_to_lab(lin), dtype=np.float32).reshape(g * g, 3)
     return Target(lin=lin, lab=lab, weight=focus_weight(settings), grid_size=g)
 

@@ -7,7 +7,7 @@ from typing import Callable
 
 import numpy as np
 
-from .color import hex_to_linear, linear_to_srgb
+from .color import hex_to_linear, linear_to_lab, linear_to_srgb
 from .config import Settings, ThreadColor
 from .imageprep import Target
 from .kernels import add_coverage, best_any_pair, best_from_pin, composite, total_error
@@ -69,6 +69,19 @@ def density_lambda(density: float) -> float:
     return DENSITY_SCALE * float(density) ** 2
 
 
+# Fill density only rewards covering board where the photo actually differs from the board:
+# cells within this CIELAB distance of the board color earn proportionally less credit, so on
+# a black board dark areas are left dark instead of being filled with thread.
+DENSITY_FULL_DE = 25.0
+
+
+def _uncovered_need(target: Target, board_hex: str) -> np.ndarray:
+    """Initial coverage per cell: 1 where the photo matches the board (nothing to fill)."""
+    board = linear_to_lab(hex_to_linear(board_hex))
+    de = np.sqrt(((target.lab - board) ** 2).sum(axis=1))
+    return (1.0 - np.clip(de / DENSITY_FULL_DE, 0.0, 1.0)).astype(np.float32)
+
+
 def _frame(canvas: np.ndarray, g: int) -> np.ndarray:
     srgb = linear_to_srgb(canvas)
     return np.round(srgb * 255).clip(0, 255).astype(np.uint8).reshape(g, g, 3)
@@ -77,10 +90,11 @@ def _frame(canvas: np.ndarray, g: int) -> np.ndarray:
 class _State:
     """Line cache + target arrays shared by the lookahead and the chunk runner."""
 
-    def __init__(self, lc: LineCache, target: Target, lam: float = 0.0):
+    def __init__(self, lc: LineCache, target: Target, lam: float = 0.0, board_hex: str | None = None):
         self.lc = lc
         self.lam = float(lam)
-        self.cov = np.zeros(target.weight.shape[0], np.float32)
+        self.cov = (np.zeros(target.weight.shape[0], np.float32) if board_hex is None
+                    else _uncovered_need(target, board_hex))
         self.lab = target.lab
         self.weight = target.weight
 
@@ -161,7 +175,7 @@ def generate(
         biases = [np.zeros(target.weight.shape[0], np.float32) for _ in palette]
 
     lc = LineCache(settings.num_pins, g, settings.width_cells(), settings.effective_min_skip())
-    st = _State(lc, target, density_lambda(settings.density))
+    st = _State(lc, target, density_lambda(settings.density), settings.board_hex())
     n_pairs = lc.pair_a.shape[0]
     cols = [hex_to_linear(c.hex).astype(np.float32) for c in palette]
     canvas = np.empty((g * g, 3), np.float32)

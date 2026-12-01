@@ -51,7 +51,8 @@ class Settings:
     focus_y: float = 0.0
     focus_r: float = 0.5
     detail: float = 0.0     # 0..1 local-contrast boost inside the focus area
-    # Planner: "blend" (layered optimiser) or "separate" (per-thread colour separation)
+    # Planner: "blend" (layered optimiser), "separate" (per-thread colour separation) or
+    # "bw" (black & white: the photo is read as greys, for black/white/grey threads)
     method: str = "blend"
     sep_colors: int = 0     # photo colours for separation; 0 = threads + 1
     sep_assign: list = field(default_factory=list)  # thread index per photo colour, -1 = board; [] = auto
@@ -105,8 +106,8 @@ class Settings:
             raise SettingsError("focus centre must be inside the board")
         if not 0.05 <= self.focus_r <= 1:
             raise SettingsError("focus_r must be between 0.05 and 1")
-        if self.method not in ("blend", "separate"):
-            raise SettingsError("method must be 'blend' or 'separate'")
+        if self.method not in ("blend", "separate", "bw"):
+            raise SettingsError("method must be 'blend', 'separate' or 'bw'")
         if self.sep_colors != 0 and not 2 <= self.sep_colors <= 10:
             raise SettingsError("sep_colors must be 0 (auto) or 2-10")
         if not isinstance(self.sep_assign, list) or not all(
