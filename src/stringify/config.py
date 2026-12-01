@@ -44,6 +44,7 @@ class Settings:
     contrast: float = 1.0
     gamma: float = 1.0
     lookahead: int = 3
+    density: float = 0.0   # 0..1: extra credit for covering bare board (fuller look)
 
     def grid_size(self) -> int:
         return round(self.diameter_mm / self.cell_mm)
@@ -80,6 +81,8 @@ class Settings:
             raise SettingsError("gamma must be > 0")
         if not self.contrast > 0:
             raise SettingsError("contrast must be > 0")
+        if not 0 <= self.density <= 1:
+            raise SettingsError("density must be between 0 and 1")
         if not -1 <= self.brightness <= 1:
             raise SettingsError("brightness must be in [-1, 1]")
         if self.grid_size() < 2:

@@ -2,6 +2,7 @@ import numpy as np
 
 from stringify.color import linear_to_lab
 from stringify.kernels import (
+    add_coverage,
     _lin_to_lab_px, best_any_pair, best_from_pin, composite, line_delta, total_error,
 )
 from stringify.raster import LineCache
@@ -37,7 +38,7 @@ def test_delta_matches_total_error_difference():
     idx, alpha = lc.idx[lc.offsets[p]:lc.offsets[p + 1]], lc.alpha[lc.offsets[p]:lc.offsets[p + 1]]
     col = np.array([0.1, 0.5, 0.9], np.float32)
     before = total_error(canvas, target, weight)
-    d = line_delta(canvas, target, weight, idx, alpha, col)
+    d = line_delta(canvas, target, weight, idx, alpha, col, np.zeros(g * g, np.float32), 0.0)
     composite(canvas, idx, alpha, col)
     after = total_error(canvas, target, weight)
     assert abs(after - before - d) < 1e-3 * abs(before)
@@ -59,10 +60,10 @@ def test_best_from_pin_prefers_dark_line_on_dark_target():
     lc, canvas, target, weight, p = _dark_setup()
     used = np.zeros(len(lc.pair_a), np.bool_)
     d, delta = best_from_pin(0, lc.offsets, lc.idx, lc.alpha, lc.pair_index, used,
-                             canvas, target, weight, np.zeros(3, np.float32))
+                             canvas, target, weight, np.zeros(3, np.float32), np.zeros(len(weight), np.float32), 0.0)
     assert d == 12 and delta < 0
     a, b, delta2 = best_any_pair(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b, used,
-                                 canvas, target, weight, np.zeros(3, np.float32))
+                                 canvas, target, weight, np.zeros(3, np.float32), np.zeros(len(weight), np.float32), 0.0)
     assert (a, b) == (0, 12) and delta2 == delta
 
 
@@ -71,9 +72,9 @@ def test_used_pairs_are_skipped():
     used = np.zeros(len(lc.pair_a), np.bool_)
     used[p] = True
     col = np.zeros(3, np.float32)
-    d, _ = best_from_pin(0, lc.offsets, lc.idx, lc.alpha, lc.pair_index, used, canvas, target, weight, col)
+    d, _ = best_from_pin(0, lc.offsets, lc.idx, lc.alpha, lc.pair_index, used, canvas, target, weight, col, np.zeros(len(weight), np.float32), 0.0)
     assert d not in (12, -1)
-    a, b, _ = best_any_pair(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b, used, canvas, target, weight, col)
+    a, b, _ = best_any_pair(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b, used, canvas, target, weight, col, np.zeros(len(weight), np.float32), 0.0)
     assert (a, b) != (0, 12)
 
 
@@ -81,7 +82,26 @@ def test_none_allowed():
     lc, canvas, target, weight, p = _dark_setup()
     used = np.ones(len(lc.pair_a), np.bool_)
     col = np.zeros(3, np.float32)
-    d, delta = best_from_pin(0, lc.offsets, lc.idx, lc.alpha, lc.pair_index, used, canvas, target, weight, col)
+    d, delta = best_from_pin(0, lc.offsets, lc.idx, lc.alpha, lc.pair_index, used, canvas, target, weight, col, np.zeros(len(weight), np.float32), 0.0)
     assert d == -1 and delta == np.inf
-    a, b, delta = best_any_pair(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b, used, canvas, target, weight, col)
+    a, b, delta = best_any_pair(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b, used, canvas, target, weight, col, np.zeros(len(weight), np.float32), 0.0)
     assert (a, b) == (-1, -1) and delta == np.inf
+
+
+def test_density_credit_rewards_covering_bare_board():
+    g = 20
+    canvas, target, weight = _rand(g)
+    lc = LineCache(24, g, 1.0, 2)
+    p = int(lc.pair_index[3, 15])
+    idx, alpha = lc.idx[lc.offsets[p]:lc.offsets[p + 1]], lc.alpha[lc.offsets[p]:lc.offsets[p + 1]]
+    col = np.array([0.1, 0.5, 0.9], np.float32)
+    cov = np.zeros(g * g, np.float32)
+    plain = line_delta(canvas, target, weight, idx, alpha, col, cov, 0.0)
+    credited = line_delta(canvas, target, weight, idx, alpha, col, cov, 100.0)
+    expected = 100.0 * float((weight[idx] * alpha).sum())
+    assert abs((plain - credited) - expected) < 1e-3 * expected
+    # once the cells are covered, the credit shrinks
+    add_coverage(cov, idx, alpha)
+    assert np.all(cov[idx] > 0)
+    again = line_delta(canvas, target, weight, idx, alpha, col, cov, 100.0)
+    assert plain - again < plain - credited

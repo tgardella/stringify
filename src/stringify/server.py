@@ -31,7 +31,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 MIN_PREVIEW_PX = 600
 
 _INT_FIELDS = {"num_pins", "target_lines", "chunk_size", "min_pin_skip", "lookahead"}
-_FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "contrast", "gamma"}
+_FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "contrast", "gamma", "density"}
 
 
 def _bad(msg: str) -> HTTPException:

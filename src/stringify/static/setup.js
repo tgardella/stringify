@@ -3,7 +3,7 @@ import { api, el, navigate, planLinks } from "/static/app.js";
 
 const DEFAULTS = {
   diameter_mm: 500, num_pins: 288, board: "white", thread_width_mm: 0.41, cell_mm: 1.75,
-  target_lines: 2000, chunk_size: 60, min_pin_skip: 0, brightness: 0, contrast: 1, gamma: 1, lookahead: 3,
+  target_lines: 2000, chunk_size: 60, min_pin_skip: 0, brightness: 0, contrast: 1, gamma: 1, lookahead: 3, density: 0,
 };
 
 // Number fields. int:true fields are sent as integers.
@@ -17,7 +17,7 @@ const BASIC_FIELDS = [
   { key: "target_lines", label: "Total lines", unit: "", step: 100, min: 1, int: true,
     help: "How many strings to place in all. More lines means more detail and more work." },
   { key: "chunk_size", label: "Max lines per color turn", unit: "", step: 1, min: 1, int: true,
-    help: "How the colors take turns, not how many each gets: the app winds up to this many lines of one color, then picks whichever color helps most next. It decides each color's total from your photo. Smaller = more thread changes but finer layering." },
+    help: "Maximum lines per colors" },
 ];
 const ADVANCED_FIELDS = [
   { key: "cell_mm", label: "Cell size", unit: "mm", step: 0.05, min: 0.1, int: false,
@@ -27,6 +27,8 @@ const ADVANCED_FIELDS = [
   { key: "min_pin_skip", label: "Minimum pin skip", unit: "pins", step: 1, min: 0, int: true,
     help: "Smallest jump between pins. 0 = auto." },
 ];
+const DENSITY_SLIDER = { key: "density", label: "Fill density", min: 0, max: 1, step: 0.05, pct: true,
+  help: "0% = only add lines that make the picture more accurate (it may stop before Total lines). Higher = cover more of the board for a fuller, denser look, trading a little accuracy. Around 40–60% works well; very high washes out detail." };
 const SLIDERS = [
   { key: "brightness", label: "Brightness", min: -1, max: 1, step: 0.05, help: "Lighten or darken the whole photo." },
   { key: "contrast", label: "Contrast", min: 0.2, max: 3, step: 0.05, help: "Higher makes light and dark areas stand apart more." },
@@ -310,11 +312,11 @@ export async function render(root, params) {
   }
   function redrawAdjusted() { drawCropper(); }
   function sliderField(f) {
-    const out = el("output", {}, fmt(state.settings[f.key]));
-    const input = el("input", { type: "range", min: f.min, max: f.max, step: f.step, value: state.settings[f.key] });
+    const out = el("output", {}, fmt(state.settings[f.key] ?? 0, f));
+    const input = el("input", { type: "range", min: f.min, max: f.max, step: f.step, value: state.settings[f.key] ?? 0 });
     input.addEventListener("input", () => {
       state.settings[f.key] = parseFloat(input.value);
-      out.textContent = fmt(state.settings[f.key]);
+      out.textContent = fmt(state.settings[f.key], f);
       redrawAdjusted();
       scheduleSave();
     });
@@ -324,19 +326,19 @@ export async function render(root, params) {
       el("div", { class: "slider-row" }, input, out),
       el("span", { class: "help" }, f.help));
   }
-  const fmt = (v) => (Math.round(v * 100) / 100).toString();
+  const fmt = (v, f) => (f && f.pct) ? `${Math.round(v * 100)}%` : (Math.round(v * 100) / 100).toString();
 
   const basics = el("section", { class: "panel" },
     el("h2", {}, "2. Board and thread"),
     el("div", { class: "fields" }, ...BASIC_FIELDS.slice(0, 2).map(numberField),
-      boardToggle(), ...BASIC_FIELDS.slice(2).map(numberField)));
+      boardToggle(), ...BASIC_FIELDS.slice(2).map(numberField), sliderField(DENSITY_SLIDER)));
   const adjust = el("section", { class: "panel" },
     el("h2", {}, "Image adjustments"),
     el("p", { class: "hint" }, "Tweak how the photo is read before the plan is made. The preview and the photo above update as you drag."),
     el("div", { class: "adj-layout" },
       el("div", { class: "fields" }, ...SLIDERS.map(sliderField),
         el("button", { type: "button", onclick: () => {
-          for (const { f, input, out } of sliderInputs) {
+          for (const { f, input, out } of sliderInputs.filter(({ f }) => SLIDERS.includes(f))) {
             const v = DEFAULTS[f.key];
             state.settings[f.key] = v; input.value = v; out.textContent = fmt(v);
           }

@@ -10,7 +10,7 @@ import numpy as np
 from .color import hex_to_linear, linear_to_srgb
 from .config import Settings, ThreadColor
 from .imageprep import Target
-from .kernels import best_any_pair, best_from_pin, composite, total_error
+from .kernels import add_coverage, best_any_pair, best_from_pin, composite, total_error
 from .raster import LineCache
 
 
@@ -60,6 +60,15 @@ class Result:
         )
 
 
+# Density credit, in CIELAB-error units per fully covered cell. 0..1 is mapped
+# quadratically so the low end gives fine control; tuned on real portraits.
+DENSITY_SCALE = 10000.0
+
+
+def density_lambda(density: float) -> float:
+    return DENSITY_SCALE * float(density) ** 2
+
+
 def _frame(canvas: np.ndarray, g: int) -> np.ndarray:
     srgb = linear_to_srgb(canvas)
     return np.round(srgb * 255).clip(0, 255).astype(np.uint8).reshape(g, g, 3)
@@ -68,21 +77,23 @@ def _frame(canvas: np.ndarray, g: int) -> np.ndarray:
 class _State:
     """Line cache + target arrays shared by the lookahead and the chunk runner."""
 
-    def __init__(self, lc: LineCache, target: Target):
+    def __init__(self, lc: LineCache, target: Target, lam: float = 0.0):
         self.lc = lc
+        self.lam = float(lam)
+        self.cov = np.zeros(target.weight.shape[0], np.float32)
         self.lab = target.lab
         self.weight = target.weight
 
     def any_pair(self, used, canvas, col):
         lc = self.lc
         a, b, d = best_any_pair(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b,
-                                used, canvas, self.lab, self.weight, col)
+                                used, canvas, self.lab, self.weight, col, self.cov, self.lam)
         return int(a), int(b), float(d)
 
     def from_pin(self, pin, used, canvas, col):
         lc = self.lc
         dest, d = best_from_pin(pin, lc.offsets, lc.idx, lc.alpha, lc.pair_index,
-                                used, canvas, self.lab, self.weight, col)
+                                used, canvas, self.lab, self.weight, col, self.cov, self.lam)
         return int(dest), float(d)
 
     def draw(self, a, b, used, canvas, col):
@@ -90,6 +101,7 @@ class _State:
         p = int(lc.pair_index[a, b])
         s, e = int(lc.offsets[p]), int(lc.offsets[p + 1])
         composite(canvas, lc.idx[s:e], lc.alpha[s:e], col)
+        add_coverage(self.cov, lc.idx[s:e], lc.alpha[s:e])
         used[p] = True
 
     def lookahead_gain(self, pos, used, canvas, col, n) -> float:
@@ -99,6 +111,13 @@ class _State:
         """
         canvas = canvas.copy()
         used = used.copy()
+        real_cov, self.cov = self.cov, self.cov.copy()
+        try:
+            return self._lookahead(pos, used, canvas, col, n)
+        finally:
+            self.cov = real_cov
+
+    def _lookahead(self, pos, used, canvas, col, n) -> float:
         total = 0.0
         found = 0
         for _ in range(n):
@@ -136,7 +155,7 @@ def generate(
         raise ValueError(f"target grid {target.grid_size} != settings grid {g}")
 
     lc = LineCache(settings.num_pins, g, settings.width_cells(), settings.effective_min_skip())
-    st = _State(lc, target)
+    st = _State(lc, target, density_lambda(settings.density))
     n_pairs = lc.pair_a.shape[0]
     cols = [hex_to_linear(c.hex).astype(np.float32) for c in palette]
     canvas = np.empty((g * g, 3), np.float32)

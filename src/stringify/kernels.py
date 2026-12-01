@@ -37,13 +37,23 @@ def composite(canvas, idx, alpha, color_lin):
 
 
 @njit(cache=True)
+def add_coverage(cov, idx, alpha):
+    """Track how much of each cell is covered by thread (0 = bare board, 1 = fully covered)."""
+    for k in range(idx.shape[0]):
+        i = idx[k]
+        cov[i] = cov[i] + alpha[k] * (1.0 - cov[i])
+
+
+@njit(cache=True)
 def _sqerr(r, g, b, t):
     L, A, B = _lin_to_lab_px(r, g, b)
     return (L - t[0]) ** 2 + (A - t[1]) ** 2 + (B - t[2]) ** 2
 
 
 @njit(cache=True)
-def line_delta(canvas, target_lab, weight, idx, alpha, color_lin):
+def line_delta(canvas, target_lab, weight, idx, alpha, color_lin, cov, lam):
+    """Change in weighted CIELAB error if this line were added, minus `lam` x the bare
+    board it would cover (density credit; lam = 0 is pure accuracy)."""
     total = 0.0
     cr = np.float64(color_lin[0])
     cg = np.float64(color_lin[1])
@@ -57,12 +67,12 @@ def line_delta(canvas, target_lab, weight, idx, alpha, color_lin):
         t = target_lab[i]
         new = _sqerr(r0 * (1 - a) + cr * a, g0 * (1 - a) + cg * a, b0 * (1 - a) + cb * a, t)
         cur = _sqerr(r0, g0, b0, t)
-        total += weight[i] * (new - cur)
+        total += weight[i] * (new - cur - lam * a * (1.0 - cov[i]))
     return total
 
 
 @njit(cache=True)
-def best_from_pin(pin, offsets, idx, alpha, pair_index, used, canvas, target_lab, weight, color_lin):
+def best_from_pin(pin, offsets, idx, alpha, pair_index, used, canvas, target_lab, weight, color_lin, cov, lam):
     best_d = -1
     best = np.inf
     for d in range(pair_index.shape[1]):
@@ -71,7 +81,7 @@ def best_from_pin(pin, offsets, idx, alpha, pair_index, used, canvas, target_lab
             continue
         s = offsets[p]
         e = offsets[p + 1]
-        v = line_delta(canvas, target_lab, weight, idx[s:e], alpha[s:e], color_lin)
+        v = line_delta(canvas, target_lab, weight, idx[s:e], alpha[s:e], color_lin, cov, lam)
         if v < best:
             best = v
             best_d = d
@@ -79,14 +89,14 @@ def best_from_pin(pin, offsets, idx, alpha, pair_index, used, canvas, target_lab
 
 
 @njit(cache=True, parallel=True)
-def best_any_pair(offsets, idx, alpha, pair_a, pair_b, used, canvas, target_lab, weight, color_lin):
+def best_any_pair(offsets, idx, alpha, pair_a, pair_b, used, canvas, target_lab, weight, color_lin, cov, lam):
     n = pair_a.shape[0]
     deltas = np.full(n, np.inf)
     for p in prange(n):
         if not used[p]:
             s = offsets[p]
             e = offsets[p + 1]
-            deltas[p] = line_delta(canvas, target_lab, weight, idx[s:e], alpha[s:e], color_lin)
+            deltas[p] = line_delta(canvas, target_lab, weight, idx[s:e], alpha[s:e], color_lin, cov, lam)
     best_p = -1
     best = np.inf
     for p in range(n):  # sequential scan: ties resolve to the lowest index

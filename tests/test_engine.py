@@ -189,3 +189,39 @@ def test_adjacent_chunks_never_share_color(mixed):
     s = _small(chunk_size=5, target_lines=200)
     r2 = generate(_target(s), s, [BLACK, RED, WHITE])
     _assert_no_adjacent_same_color_and_continuous(r2)
+
+
+def _gray_target(settings):
+    img = Image.new("RGB", (100, 100), (150, 150, 150))
+    return build_target(img, Crop(50, 50, 50), settings)
+
+
+def test_density_adds_lines_and_keeps_continuity():
+    plain_s = _small(target_lines=2000, board="white")
+    dense_s = _small(target_lines=2000, board="white", density=0.6)
+    t = _gray_target(plain_s)
+    plain = generate(t, plain_s, [BLACK])
+    dense = generate(t, dense_s, [BLACK])
+    assert dense.total_lines() > plain.total_lines()
+    # thread still continuous and no repeated pair within the colour
+    seen = set()
+    for a, b in zip(dense.chunks[0].pins, dense.chunks[0].pins[1:]):
+        key = (min(a, b), max(a, b))
+        assert key not in seen
+        seen.add(key)
+    for prev, nxt in zip(dense.chunks, dense.chunks[1:]):
+        assert prev.color_index != nxt.color_index
+
+
+def test_density_zero_matches_default():
+    s = _small()
+    t = _target(s)
+    a = generate(t, s, [BLACK, RED])
+    b = generate(t, _small(density=0.0), [BLACK, RED])
+    assert a.to_dict() == b.to_dict()
+
+
+@pytest.mark.parametrize("bad", [-0.1, 1.5])
+def test_density_validated(bad):
+    with pytest.raises(SettingsError):
+        _small(density=bad).validate()
