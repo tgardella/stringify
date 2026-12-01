@@ -10,7 +10,8 @@ import numpy as np
 from .color import hex_to_linear, linear_to_lab, linear_to_srgb
 from .config import Settings, ThreadColor
 from .imageprep import Target
-from .kernels import add_coverage, best_any_pair, best_from_pin, composite, total_error
+from .kernels import (add_coverage, best_any_pair, best_any_pair_norm, best_from_pin,
+                      best_from_pin_norm, composite, total_error)
 from .raster import LineCache
 
 
@@ -30,6 +31,8 @@ class Result:
     settings: Settings
     stopped_early: bool
     final_error: float
+    # Set on a plan that was continued past the auto-stop: lines in the auto-stopped plan.
+    extended_from: int | None = None
 
     def lines_per_color(self) -> list[int]:
         out = [0] * len(self.palette)
@@ -47,6 +50,7 @@ class Result:
             "settings": self.settings.to_dict(),
             "stopped_early": self.stopped_early,
             "final_error": self.final_error,
+            "extended_from": self.extended_from,
         }
 
     @classmethod
@@ -57,6 +61,7 @@ class Result:
             settings=Settings.from_dict(d["settings"]),
             stopped_early=bool(d["stopped_early"]),
             final_error=float(d["final_error"]),
+            extended_from=(int(d["extended_from"]) if d.get("extended_from") is not None else None),
         )
 
 
@@ -97,6 +102,9 @@ class _State:
                     else _uncovered_need(target, board_hex))
         self.lab = target.lab
         self.weight = target.weight
+        # thread laid by each line (sum of its coverage), for "keep going" ranking
+        self.lensum = np.add.reduceat(lc.alpha.astype(np.float64), lc.offsets[:-1]).astype(np.float32) \
+            if lc.alpha.size else np.zeros(0, np.float32)
 
     def any_pair(self, used, canvas, col, bias):
         lc = self.lc
@@ -109,6 +117,24 @@ class _State:
         dest, d = best_from_pin(pin, lc.offsets, lc.idx, lc.alpha, lc.pair_index,
                                 used, canvas, self.lab, self.weight, col, self.cov, self.lam, bias)
         return int(dest), float(d)
+
+    def any_pair_norm(self, used, canvas, col, bias):
+        lc = self.lc
+        a, b, score = best_any_pair_norm(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b, used,
+                                         canvas, self.lab, self.weight, col, self.cov, self.lam,
+                                         bias, self.lensum)
+        return int(a), int(b), float(score)
+
+    def from_pin_norm(self, pin, used, canvas, col, bias):
+        """(dest, score per unit of thread) of the least harmful line from `pin`."""
+        lc = self.lc
+        dest, raw = best_from_pin_norm(pin, lc.offsets, lc.idx, lc.alpha, lc.pair_index, used,
+                                       canvas, self.lab, self.weight, col, self.cov, self.lam,
+                                       bias, self.lensum)
+        dest = int(dest)
+        if dest < 0:
+            return -1, np.inf
+        return dest, float(raw) / float(self.lensum[lc.pair_index[pin, dest]])
 
     def draw(self, a, b, used, canvas, col):
         lc = self.lc
@@ -160,7 +186,13 @@ def generate(
     progress: Callable[[int, np.ndarray], None] | None = None,
     cancel: Callable[[], bool] | None = None,
     preview_every: int = 50,
+    resume: Result | None = None,
+    force: bool = False,
 ) -> Result:
+    """Plan lines. `resume` continues an existing plan (same settings and palette) instead of
+    starting from a bare board. With `force`, it keeps adding lines after the point where no
+    line improves the picture (choosing the least harmful line for its length) until
+    target_lines is reached."""
     settings.validate()
     if not palette:
         raise ValueError("palette must contain at least one color")
@@ -191,6 +223,65 @@ def generate(
     def cancelled_now() -> bool:
         return cancel is not None and bool(cancel())
 
+    if resume is not None:
+        if [c.hex for c in resume.palette] != [c.hex for c in palette]:
+            raise ValueError("resume plan uses a different palette")
+        for ch in resume.chunks:
+            ci = ch.color_index
+            for a, b in zip(ch.pins, ch.pins[1:]):
+                st.draw(a - 1, b - 1, used[ci], canvas, cols[ci])
+                total += 1
+            if ch.pins:
+                pos[ci] = ch.pins[-1] - 1
+            chunks.append(Chunk(ci, list(ch.pins)))
+    forced_out: set[int] = set()     # colors with no legal line left at all
+
+    def forced_chunk() -> bool:
+        """Past the auto-stop: lay one chunk of the least harmful lines. False if impossible."""
+        nonlocal total
+        best_c, best_s = -1, np.inf
+        for c in range(len(palette)):
+            if c in forced_out:
+                continue
+            if pos[c] is None:
+                _, _, sc = st.any_pair_norm(used[c], canvas, cols[c], biases[c])
+            else:
+                _, sc = st.from_pin_norm(pos[c], used[c], canvas, cols[c], biases[c])
+            if not np.isfinite(sc):
+                forced_out.add(c)
+            elif sc < best_s:
+                best_c, best_s = c, sc
+        if best_c < 0:
+            return False
+        c, col = best_c, cols[best_c]
+        budget = min(settings.chunk_size, settings.target_lines - total)
+        if pos[c] is None:
+            a, b, _ = st.any_pair_norm(used[c], canvas, col, biases[c])
+            st.draw(a, b, used[c], canvas, col)
+            chunk = Chunk(c, [a + 1, b + 1])
+            pos[c] = b
+            total += 1
+            line_done()
+        else:
+            chunk = Chunk(c, [pos[c] + 1])
+        while chunk.num_lines() < budget and not cancelled_now():
+            dest, _ = st.from_pin_norm(pos[c], used[c], canvas, col, biases[c])
+            if dest < 0:
+                break
+            st.draw(pos[c], dest, used[c], canvas, col)
+            chunk.pins.append(dest + 1)
+            pos[c] = dest
+            total += 1
+            line_done()
+        if chunk.num_lines() == 0:
+            forced_out.add(c)
+            return True
+        if chunks and chunks[-1].color_index == c:
+            chunks[-1].pins.extend(chunk.pins[1:])
+        else:
+            chunks.append(chunk)
+        return True
+
     def line_done() -> None:
         if progress is not None and preview_every > 0 and total % preview_every == 0:
             progress(total, _frame(canvas, g))
@@ -207,6 +298,13 @@ def generate(
             if gain > best_gain:
                 best_c, best_gain = c, gain
         if best_c < 0:
+            if force:
+                if cancelled_now():
+                    cancelled = True
+                    break
+                if forced_chunk():
+                    exhausted.clear()
+                    continue
             stopped_early = True
             break
 
@@ -259,4 +357,5 @@ def generate(
         settings=Settings.from_dict(settings.to_dict()),
         stopped_early=stopped_early,
         final_error=float(total_error(canvas, target.lab, target.weight)),
+        extended_from=(resume.extended_from or resume.total_lines()) if (resume is not None and force) else None,
     )

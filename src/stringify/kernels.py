@@ -116,3 +116,48 @@ def total_error(canvas, target_lab, weight):
         total += weight[i] * _sqerr(
             np.float64(canvas[i, 0]), np.float64(canvas[i, 1]), np.float64(canvas[i, 2]), target_lab[i])
     return total
+
+
+@njit(cache=True)
+def best_from_pin_norm(pin, offsets, idx, alpha, pair_index, used, canvas, target_lab, weight,
+                       color_lin, cov, lam, bias, lensum):
+    """Like best_from_pin, but ranks lines by error change per unit of thread laid
+    (delta / coverage), so when every line makes things worse it picks the least harmful
+    one for its length instead of the shortest one. Returns (dest, raw delta)."""
+    best_d = -1
+    best = np.inf
+    best_raw = np.inf
+    for d in range(pair_index.shape[1]):
+        p = pair_index[pin, d]
+        if p < 0 or used[p] or lensum[p] <= 0:
+            continue
+        s = offsets[p]
+        e = offsets[p + 1]
+        v = line_delta(canvas, target_lab, weight, idx[s:e], alpha[s:e], color_lin, cov, lam, bias)
+        if v / lensum[p] < best:
+            best = v / lensum[p]
+            best_raw = v
+            best_d = d
+    return best_d, best_raw
+
+
+@njit(cache=True, parallel=True)
+def best_any_pair_norm(offsets, idx, alpha, pair_a, pair_b, used, canvas, target_lab, weight,
+                       color_lin, cov, lam, bias, lensum):
+    n = pair_a.shape[0]
+    score = np.full(n, np.inf)
+    for p in prange(n):
+        if not used[p] and lensum[p] > 0:
+            s = offsets[p]
+            e = offsets[p + 1]
+            score[p] = line_delta(canvas, target_lab, weight, idx[s:e], alpha[s:e], color_lin,
+                                  cov, lam, bias) / lensum[p]
+    best_p = -1
+    best = np.inf
+    for p in range(n):
+        if score[p] < best:
+            best = score[p]
+            best_p = p
+    if best_p < 0:
+        return -1, -1, np.inf
+    return pair_a[best_p], pair_b[best_p], best

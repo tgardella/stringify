@@ -114,6 +114,8 @@ export async function render(root, params) {
       el("figure", {}, el("img", { src: `/api/projects/${encodeURIComponent(pid)}/preview.png?t=${bust}`, alt: "Simulated finished piece" }),
         el("figcaption", {}, "Finished piece from a distance")));
 
+    const versionsPanel = await buildVersions(result, bust);
+    if (!alive) return;
     const zoomPanel = buildZoom(bust);
     const statsPanel = buildStats(result);
     const actions = el("section", { class: "panel" });
@@ -152,7 +154,70 @@ export async function render(root, params) {
 
     root.replaceChildren(el("h1", {}, "Review your plan"),
       el("p", { class: "lead" }, "Compare the simulated result with your photo before you start building."),
-      compare, zoomPanel, statsPanel, actions);
+      compare, versionsPanel, zoomPanel, statsPanel, actions);
+  }
+
+  // ---- auto-stop: keep going, compare, choose ---------------------------
+  const PROGRESS_TEXT = "You have build progress on this project. Switching plans will reset it. Continue?";
+  async function postWithConfirm(path) {
+    try { return await api("POST", path); }
+    catch (err) {
+      if (err.status === 409 && err.message === "progress_exists") {
+        if (!confirm(PROGRESS_TEXT)) return null;
+        return await api("POST", path + "?confirm=true");
+      }
+      if (err.status === 409 && err.message === "job_running") {
+        throw new Error("Something is still running for this project. Wait for it to finish and try again.");
+      }
+      throw err;
+    }
+  }
+  async function buildVersions(result, bust) {
+    const target = result.settings.target_lines;
+    const total = result.total_lines;
+    const msg = el("span", { class: "error", role: "alert" });
+    if (result.has_other) {
+      let other;
+      try { other = await api("GET", `/api/projects/${encodeURIComponent(pid)}/other`); }
+      catch { return null; }
+      const curIsFull = result.extended_from != null;
+      const label = (r, full) => full ? `All ${r.total_lines} lines (kept going)` : `Auto-stopped at ${r.total_lines} lines`;
+      const useBtn = el("button", { type: "button", class: "primary", onclick: async () => {
+        useBtn.disabled = true; msg.textContent = "";
+        try {
+          const r = await postWithConfirm(`/api/projects/${encodeURIComponent(pid)}/swap`);
+          if (r && alive) await showResult();
+        } catch (err) { msg.textContent = err.message; }
+        if (alive) useBtn.disabled = false;
+      } }, "Use this version instead");
+      const fig = (src, caption, extra) => el("figure", {}, el("img", { src, alt: caption }),
+        el("figcaption", {}, caption), extra);
+      return el("section", { class: "panel" },
+        el("h2", {}, "Compare versions"),
+        el("p", { class: "hint" }, "The planner stopped early because more lines weren't making the picture more accurate. Here it is both ways. Pick the one you like; the stats, approval, instructions and build mode all follow the version you use."),
+        el("div", { class: "compare", style: "padding:0;border:0;background:none" },
+          fig(`/api/projects/${encodeURIComponent(pid)}/preview.png?t=${bust}`,
+            `${label(result, curIsFull)} · in use`, el("p", { class: "hint", style: "text-align:center" }, "✓ This is the current plan")),
+          fig(`/api/projects/${encodeURIComponent(pid)}/other/preview.png?t=${bust}`,
+            label(other, !curIsFull), el("div", { style: "text-align:center" }, useBtn))),
+        msg);
+    }
+    if (result.stopped_early && total < target) {
+      const go = el("button", { type: "button", onclick: async () => {
+        go.disabled = true; msg.textContent = "";
+        try {
+          const r = await postWithConfirm(`/api/projects/${encodeURIComponent(pid)}/extend`);
+          if (r) navigate(`#/p/${pid}/review?job=${r.job_id}`);
+        } catch (err) { msg.textContent = err.message; }
+        if (alive) go.disabled = false;
+      } }, `Keep going to ${target} lines`);
+      return el("section", { class: "panel" },
+        el("h2", {}, "Stopped early"),
+        el("p", {}, `The planner stopped at ${total} of ${target} lines because more lines weren't making the picture more accurate.`),
+        el("p", { class: "hint" }, `Want it fuller? Keep going adds the remaining ${target - total} lines (picking the least harmful line each time), and keeps this version too so you can compare the two side by side and choose. Raising Fill density in setup is the other way to get a denser piece.`),
+        el("div", { class: "btn-row" }, go, msg));
+    }
+    return null;
   }
 
   function buildStats(result) {

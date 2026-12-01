@@ -236,3 +236,23 @@ def test_density_does_not_fill_areas_that_match_the_board():
     t = build_target(Image.new("RGB", (100, 100), "black"), Crop(50, 50, 50), s)
     r = generate(t, s, [ThreadColor("White", "#FFFFFF")])
     assert r.total_lines() == 0
+
+
+def test_force_continues_to_target_and_keeps_the_auto_stopped_start():
+    s = _small(target_lines=600, board="white")
+    t = build_target(Image.new("RGB", (100, 100), (200, 200, 200)), Crop(50, 50, 50), s)
+    auto = generate(t, s, [BLACK])
+    assert auto.stopped_early and auto.total_lines() < 600
+    full = generate(t, s, [BLACK], resume=auto, force=True)
+    assert full.total_lines() == 600 and full.extended_from == auto.total_lines()
+    # the continued plan starts with exactly the auto-stopped plan's lines
+    flat = lambda r: [(c.color_index, p) for c in r.chunks for p in c.pins]
+    assert flat(full)[:len(flat(auto))] == flat(auto)
+    # pins stay continuous and no pair repeats within a color
+    seen = set()
+    for ch in full.chunks:
+        for a, b in zip(ch.pins, ch.pins[1:]):
+            key = (ch.color_index, min(a, b), max(a, b))
+            assert key not in seen
+            seen.add(key)
+    assert Result.from_dict(json.loads(json.dumps(full.to_dict()))).extended_from == auto.total_lines()
