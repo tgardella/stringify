@@ -298,3 +298,23 @@ def test_target_png_old_result_without_crop(client, store, pid):
     assert store.load_result_crop(pid) is None
     assert client.get(f"/api/projects/{pid}/result").status_code == 200
     assert client.get(f"/api/projects/{pid}/target.png").status_code == 200
+
+
+def test_delete_project(client, pid, tmp_path):
+    other = client.post(f"/api/projects/{pid}/duplicate").json()["id"]
+    r = client.delete(f"/api/projects/{other}")
+    assert r.status_code == 200
+    ids = [p["id"] for p in client.get("/api/projects").json()]
+    assert other not in ids and pid in ids
+    assert client.get(f"/api/projects/{other}").status_code == 404
+    assert client.delete(f"/api/projects/{other}").status_code == 404
+    assert client.delete("/api/projects/..%2F..").status_code in (404, 405)
+
+
+def test_delete_blocked_while_generating(client, pid):
+    client.put(f"/api/projects/{pid}", json={"settings": SMALL})
+    job = client.post(f"/api/projects/{pid}/generate").json()["job_id"]
+    r = client.delete(f"/api/projects/{pid}")
+    if client.get(f"/api/jobs/{job}").json()["state"] in ("running", "queued"):
+        assert r.status_code == 409
+    client.post(f"/api/jobs/{job}/cancel")

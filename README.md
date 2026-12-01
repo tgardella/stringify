@@ -76,6 +76,8 @@ Chunk 3 — Red (lines 7–8, continue from pin 56)
 
 A real plan has hundreds of lines per color and many chunks. When a color comes back later, the chunk says "continue from" the pin where that thread left off - you do not cut the thread, just carry on. Two chunks in a row are always different colors.
 
+To remove a project, click **Delete** on its card (it asks first; this cannot be undone). Projects live in `~/Stringify/projects/`, one folder each.
+
 Regenerating a plan clears its approval and deletes the old instructions file, so you can never download instructions for a plan that is no longer the current one. Approve again to write a new one.
 
 ## How it works

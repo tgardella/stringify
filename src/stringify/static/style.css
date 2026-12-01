@@ -160,3 +160,4 @@ table.stats tfoot td { font-weight: 600; }
 .adj-thumb { width: 220px; height: 220px; border-radius: 50%; border: 1px solid var(--border); }
 @media (max-width: 640px) { .adj-layout { grid-template-columns: 1fr; } .adj-thumb { justify-self: center; } }
 .diagram-key { text-align: center; margin: 10px 0 0; }
+button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); margin-left: auto; }

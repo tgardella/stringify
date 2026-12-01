@@ -113,13 +113,22 @@ async function renderProjects(root) {
       try { await api("POST", `/api/projects/${encodeURIComponent(p.id)}/duplicate`); renderProjects(root); }
       catch (err) { alert(err.message); dup.disabled = false; }
     } }, "Duplicate");
+    const del = el("button", { class: "small danger", onclick: async () => {
+      if (!confirm(`Delete "${p.name}"?\n\nThis permanently removes its photo, plan, instructions and build progress. It can't be undone.`)) return;
+      del.disabled = true;
+      try { await api("DELETE", `/api/projects/${encodeURIComponent(p.id)}`); renderProjects(root); }
+      catch (err) {
+        alert(err.status === 409 ? "This project is still generating. Cancel it first, then delete." : err.message);
+        del.disabled = false;
+      }
+    } }, "Delete");
     list.append(el("div", { class: "card" },
       el("div", { class: "name" }, p.name, p.approved ? el("span", { class: "badge" }, "Approved") : null),
       el("div", { class: "meta" }, "Updated ", isNaN(when) ? p.updated : when.toLocaleString()),
       el("div", { class: "actions" },
         el("a", { class: "btn primary", href: `#/p/${p.id}/setup` }, "Open"),
         ...planLinks(p),
-        dup)));
+        dup, del)));
   }
 }
 

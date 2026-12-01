@@ -306,6 +306,18 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
         except ValueError as e:
             raise _bad(str(e))
 
+    @app.delete("/api/projects/{pid}")
+    def delete_project(pid: str):
+        try:
+            store.get_project(pid)
+        except KeyError:
+            raise HTTPException(404, "not found")
+        if active_job_id(pid):
+            raise HTTPException(409, "job_running")
+        store.delete_project(pid)
+        sizes.pop(pid, None)
+        return {"ok": True}
+
     @app.post("/api/projects/{pid}/duplicate")
     def duplicate(pid: str):
         try:

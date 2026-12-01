@@ -136,6 +136,10 @@ class Store:
         _write_json(d / "project.json", p)
         return p
 
+    def delete_project(self, pid: str) -> None:
+        """Permanently remove a project's folder (photo, plan, progress, exports)."""
+        shutil.rmtree(self._dir(pid))
+
     def duplicate_project(self, pid: str) -> str:
         src = self._dir(pid)
         p = _read_json(src / "project.json")
