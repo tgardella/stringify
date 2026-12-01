@@ -161,3 +161,4 @@ table.stats tfoot td { font-weight: 600; }
 @media (max-width: 640px) { .adj-layout { grid-template-columns: 1fr; } .adj-thumb { justify-self: center; } }
 .diagram-key { text-align: center; margin: 10px 0 0; }
 button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); margin-left: auto; }
+.warn { flex-basis: 100%; margin: 6px 0 0; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, #f5b301 18%, transparent); border: 1px solid color-mix(in srgb, #f5b301 55%, transparent); }

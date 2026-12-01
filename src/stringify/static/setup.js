@@ -21,7 +21,7 @@ const BASIC_FIELDS = [
 ];
 const ADVANCED_FIELDS = [
   { key: "cell_mm", label: "Cell size", unit: "mm", step: 0.05, min: 0.1, int: false,
-    help: "Resolution of the internal simulation. Smaller is more precise but slower." },
+    help: "How big an area the planner blends together, like your eye does from across the room. Keep it at least 3× the thread width (1.2–2 mm for 0.41 mm thread). Too small and tones can't blend, so faces come out flat and washed out." },
   { key: "lookahead", label: "Lookahead", unit: "lines", step: 1, min: 1, int: true,
     help: "How many lines the planner thinks ahead. Higher can look better but is slower." },
   { key: "min_pin_skip", label: "Minimum pin skip", unit: "pins", step: 1, min: 0, int: true,
@@ -272,6 +272,14 @@ export async function render(root, params) {
   window.addEventListener("resize", onResize);
 
   // ---- settings form ---------------------------------------------------
+  // Cells much smaller than ~3 thread widths can't represent blended tones.
+  function checkCellSize() {
+    const cell = +state.settings.cell_mm, w = +state.settings.thread_width_mm;
+    const min = Math.round(3 * w * 100) / 100;
+    const bad = cell > 0 && w > 0 && cell < 3 * w;
+    cellWarn.classList.toggle("hidden", !bad);
+    if (bad) cellWarn.textContent = `Heads up: cell size ${cell} mm is too small for ${w} mm thread, so tones can't blend and the result will look flat and washed out. Use at least ${min} mm (Advanced → Cell size); 1.5 mm works well.`;
+  }
   function numberField(f) {
     const input = el("input", { type: "number", step: f.step, min: f.min, value: state.settings[f.key] });
     input.addEventListener("input", () => {
@@ -280,6 +288,7 @@ export async function render(root, params) {
       if (Number.isNaN(v)) return;
       state.settings[f.key] = v;
       if (f.key === "num_pins") drawCropper();
+      if (f.key === "cell_mm" || f.key === "thread_width_mm") checkCellSize();
       scheduleSave();
     });
     return el("label", { class: "field" },
@@ -511,6 +520,7 @@ export async function render(root, params) {
 
   // ---- generate --------------------------------------------------------
   const generateMsg = el("span", { class: "error", role: "alert" });
+  const cellWarn = el("p", { class: "warn hidden", role: "status" });
   const generateHint = el("span", { class: "hint" });
   const generateBtn = el("button", { type: "button", class: "primary", onclick: generate }, "Generate plan");
 
@@ -538,7 +548,8 @@ export async function render(root, params) {
     el("div", { class: "setup-grid" },
       el("div", {}, cropPanel, adjust),
       el("div", {}, basics, palettePanel, advanced)),
-    el("div", { class: "panel generate-bar" }, generateBtn, generateHint, generateMsg));
+    el("div", { class: "panel generate-bar" }, generateBtn, generateHint, generateMsg, cellWarn));
+  checkCellSize();
   fitCanvas(); clampCrop(); drawCropper();
   drawPalette(); drawInventory();
   setStatus("");
