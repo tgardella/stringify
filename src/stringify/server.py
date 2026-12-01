@@ -377,6 +377,86 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
 
         return {"job_id": start_job(pid, "generate", generate_fn(pid), before)}
 
+    def extend_fn(pid: str):
+        def fn(job):
+            res = store.load_result(pid)
+            if res is None:
+                raise ValueError("no plan to continue")
+            img = load_image(store.source_path(pid))
+            crop = store.load_result_crop(pid) or Crop(**{k: store.get_project(pid)["crop"][k]
+                                                          for k in ("cx", "cy", "r")})
+            settings = res.settings
+            job["total"] = settings.target_lines
+            target = build_target(img, crop, settings)
+
+            def progress(done, frame):
+                with lock:
+                    job["done"] = done
+                    job["_frame"] = frame
+
+            result = generate(target, settings, res.palette, progress=progress,
+                              cancel=lambda: job["_cancel"], resume=res, force=True)
+            with lock:
+                cancelled = job["_cancel"]
+            if cancelled:
+                with lock:
+                    job["state"] = "cancelled"
+                return
+            store.save_result(pid, result, crop, keep_previous=True)
+            store.reset_progress(pid)
+            with lock:
+                job["done"] = result.total_lines()
+                job["lines_per_color"] = result.lines_per_color()
+                job["state"] = "done"
+        return fn
+
+    def progress_guard(pid: str, confirm: bool):
+        def before():
+            if store.has_progress(pid) and not confirm:
+                raise HTTPException(409, "progress_exists")
+        return before
+
+    @app.post("/api/projects/{pid}/extend")
+    def start_extend(pid: str, confirm: bool = False):
+        """Continue the current plan past its auto-stop up to Total lines, keeping the
+        auto-stopped version so the two can be compared."""
+        project(pid)
+        res = result_or_404(pid)
+        if res.total_lines() >= res.settings.target_lines:
+            raise _bad("this plan already uses all its lines")
+        return {"job_id": start_job(pid, "generate", extend_fn(pid), progress_guard(pid, confirm))}
+
+    @app.get("/api/projects/{pid}/other")
+    def get_other(pid: str):
+        project(pid)
+        res = store.load_other_result(pid)
+        if res is None:
+            raise HTTPException(404, "no other version")
+        return result_summary(res)
+
+    @app.get("/api/projects/{pid}/other/preview.png")
+    def other_preview(pid: str):
+        project(pid)
+        res = store.load_other_result(pid)
+        if res is None:
+            raise HTTPException(404, "no other version")
+        return _png(render_result(res))
+
+    @app.post("/api/projects/{pid}/swap")
+    def swap(pid: str, confirm: bool = False):
+        project(pid)
+        with lock:
+            if any(j["project_id"] == pid and j["state"] in ("running", "queued") for j in jobs.values()):
+                raise HTTPException(409, "job_running")
+        if store.has_progress(pid) and not confirm:
+            raise HTTPException(409, "progress_exists")
+        try:
+            store.swap_results(pid)
+        except ValueError as e:
+            raise _bad(str(e))
+        store.reset_progress(pid)
+        return {"ok": True}
+
     @app.post("/api/projects/{pid}/suggest")
     def start_suggest(pid: str, body: dict = Body(...)):
         project(pid)
@@ -423,10 +503,19 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
             raise HTTPException(404, "no result")
         return res
 
+    def result_summary(res):
+        d = res.to_dict()
+        d["lines_per_color"] = res.lines_per_color()
+        d["thread_lengths_m"] = thread_lengths_m(res)
+        d["total_lines"] = res.total_lines()
+        d["num_chunks"] = sum(1 for c in res.chunks if c.num_lines() > 0)
+        return d
+
     @app.get("/api/projects/{pid}/result")
     def get_result(pid: str):
         res = result_or_404(pid)
         d = res.to_dict()
+        d["has_other"] = store.load_other_result(pid) is not None
         d["lines_per_color"] = res.lines_per_color()
         d["thread_lengths_m"] = thread_lengths_m(res)
         d["total_lines"] = res.total_lines()

@@ -161,13 +161,41 @@ class Store:
         raise KeyError(pid)
 
     # result
-    def save_result(self, pid: str, result: Result, crop: Crop | None = None) -> None:
-        """Store a new result (with the crop it was made from) and drop the old plan's exports."""
+    def save_result(self, pid: str, result: Result, crop: Crop | None = None,
+                    keep_previous: bool = False) -> None:
+        """Store a new result (with the crop it was made from) and drop the old plan's exports.
+
+        keep_previous=True keeps the current plan as the alternative version (used when a plan
+        is continued past its auto-stop, so both can be compared); otherwise any alternative
+        version is discarded."""
         d = self._dir(pid)
         data = result.to_dict()
         if crop is not None:
             data["crop"] = {"cx": crop.cx, "cy": crop.cy, "r": crop.r}
+        other = d / "result_other.json"
+        if keep_previous and (d / "result.json").exists():
+            (d / "result.json").replace(other)
+        else:
+            other.unlink(missing_ok=True)
         _write_json(d / "result.json", data)
+        for name in _EXPORTS:
+            (d / name).unlink(missing_ok=True)
+        self.update_project(pid, {"approved": False})
+
+    def load_other_result(self, pid: str) -> Result | None:
+        """The alternative version of the plan (auto-stopped vs continued), if any."""
+        f = self._dir(pid) / "result_other.json"
+        return Result.from_dict(_read_json(f)) if f.exists() else None
+
+    def swap_results(self, pid: str) -> None:
+        """Make the alternative version the current plan (and the current one the alternative)."""
+        d = self._dir(pid)
+        cur, other, tmp = d / "result.json", d / "result_other.json", d / "result_swap.tmp"
+        if not (cur.exists() and other.exists()):
+            raise ValueError("there is no other version to switch to")
+        cur.replace(tmp)
+        other.replace(cur)
+        tmp.replace(other)
         for name in _EXPORTS:
             (d / name).unlink(missing_ok=True)
         self.update_project(pid, {"approved": False})

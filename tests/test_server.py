@@ -1,4 +1,5 @@
 import io
+import io
 import time
 
 import numpy as np
@@ -348,3 +349,45 @@ def test_status_reports_stale_code(client, monkeypatch):
     real = srv.code_mtime()
     monkeypatch.setattr(srv, "code_mtime", lambda: real + 100)
     assert client.get("/api/status").json()["stale"] is True
+
+
+def test_extend_compare_and_swap(client, store):
+    # a flat light-grey photo on a white board stops early: few lines improve it
+    buf = io.BytesIO()
+    Image.new("RGB", (120, 120), (200, 200, 200)).save(buf, "PNG")
+    pid = client.post("/api/projects", files={"file": ("g.png", buf.getvalue(), "image/png")},
+                      data={"name": "Grey"}).json()["id"]
+    s = dict(SMALL, target_lines=400, board="white")
+    client.put(f"/api/projects/{pid}", json={"settings": s,
+                                             "palette": [{"name": "Black", "hex": "#000000"}]})
+    j = run_generate(client, pid)
+    assert j["state"] == "done"
+    auto = client.get(f"/api/projects/{pid}/result").json()
+    assert auto["has_other"] is False
+    assert auto["total_lines"] < 400 and auto["stopped_early"]
+    client.post(f"/api/projects/{pid}/approve")
+    r = client.post(f"/api/projects/{pid}/extend")
+    assert r.status_code == 200
+    j = wait(client, r.json()["job_id"])
+    assert j["state"] == "done", j
+    full = client.get(f"/api/projects/{pid}/result").json()
+    assert full["total_lines"] == 400 and full["extended_from"] == auto["total_lines"]
+    assert full["has_other"] is True
+    assert client.get(f"/api/projects/{pid}").json()["approved"] is False
+    other = client.get(f"/api/projects/{pid}/other").json()
+    assert other["total_lines"] == auto["total_lines"]
+    assert client.get(f"/api/projects/{pid}/other/preview.png").status_code == 200
+    # already full -> refuse
+    assert client.post(f"/api/projects/{pid}/extend").status_code == 400
+    # switch back to the auto-stopped plan, then forward again
+    assert client.post(f"/api/projects/{pid}/swap").status_code == 200
+    assert client.get(f"/api/projects/{pid}/result").json()["total_lines"] == auto["total_lines"]
+    store.save_progress(pid, {"chunk": 1, "step": 2})
+    assert client.post(f"/api/projects/{pid}/swap").status_code == 409
+    assert client.post(f"/api/projects/{pid}/swap?confirm=true").status_code == 200
+    assert client.get(f"/api/projects/{pid}/result").json()["total_lines"] == 400
+    assert not store.has_progress(pid)
+    # a fresh generate discards the other version
+    run_generate(client, pid, confirm=True)
+    assert client.get(f"/api/projects/{pid}/result").json()["has_other"] is False
+    assert client.get(f"/api/projects/{pid}/other").status_code == 404
