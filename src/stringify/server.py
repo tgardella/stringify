@@ -30,8 +30,9 @@ from .suggest import suggest_palette
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MIN_PREVIEW_PX = 600
 
-_INT_FIELDS = {"num_pins", "target_lines", "chunk_size", "min_pin_skip", "lookahead"}
-_FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "contrast", "gamma", "density"}
+_INT_FIELDS = {"num_pins", "target_lines", "chunk_size", "min_pin_skip", "lookahead", "sep_colors"}
+_FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "contrast", "gamma", "density",
+                 "focus", "focus_x", "focus_y", "focus_r", "detail"}
 
 
 def _bad(msg: str) -> HTTPException:
@@ -52,6 +53,8 @@ def _parse_settings(d) -> Settings:
     for k in _FLOAT_FIELDS:
         if k in d and not _is_num(d[k]):
             raise _bad(f"{k} must be a number")
+    if "method" in d and not isinstance(d["method"], str):
+        raise _bad("method must be a string")
     try:
         s = Settings.from_dict(d)
         s.validate()
