@@ -173,3 +173,4 @@ button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--dan
 .sep-share { width: 3ch; text-align: right; font-variant-numeric: tabular-nums; opacity: .8; }
 .sep-arrow { opacity: .6; }
 .dot.big { width: 28px; height: 28px; }
+.stale-bar { padding: 10px 16px; background: #f5b301; color: #1a1a1a; text-align: center; }

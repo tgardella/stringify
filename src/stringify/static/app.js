@@ -174,3 +174,20 @@ async function route() {
 
 window.addEventListener("hashchange", route);
 route();
+
+// The page's code is read fresh from disk, but the running server keeps the code it started
+// with. If Stringify was updated since it started, say so plainly instead of half-working.
+async function checkStale() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    let bar = document.getElementById("stale-bar");
+    if (s.stale && !bar) {
+      bar = el("div", { id: "stale-bar", class: "stale-bar", role: "alert" },
+        el("strong", {}, "Stringify was updated since it started. "),
+        "Some features won't work until you restart it: close the Stringify Terminal window, then double-click Stringify.command.");
+      document.body.prepend(bar);
+    }
+  } catch { /* server not reachable; nothing to add */ }
+}
+checkStale();
+setInterval(checkStale, 60000);

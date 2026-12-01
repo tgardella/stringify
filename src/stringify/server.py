@@ -39,6 +39,18 @@ _FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "con
                  "focus", "focus_x", "focus_y", "focus_r", "detail", "sep_strict"}
 
 
+_PKG_DIR = Path(__file__).resolve().parent
+
+
+def code_mtime() -> float:
+    """Newest modification time of the app's own code files (Python and front end)."""
+    newest = 0.0
+    for f in _PKG_DIR.rglob("*"):
+        if f.suffix in (".py", ".js", ".css", ".html") and f.is_file():
+            newest = max(newest, f.stat().st_mtime)
+    return newest
+
+
 def _bad(msg: str) -> HTTPException:
     return HTTPException(status_code=400, detail=msg)
 
@@ -254,13 +266,14 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
 
     # ---- inventory --------------------------------------------------------
     started = time.time()
+    code_at_start = code_mtime()
 
     @app.get("/api/status")
     def status():
-        """Lets the launcher tell whether this server predates the code on disk."""
+        """Lets the launcher and the page tell whether this server predates the code on disk."""
         with lock:
             busy = any(j["state"] in ("running", "queued") for j in jobs.values())
-        return {"started": started, "busy": busy}
+        return {"started": started, "busy": busy, "stale": code_mtime() > code_at_start + 1}
 
     @app.get("/api/inventory")
     def get_inventory():

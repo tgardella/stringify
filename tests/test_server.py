@@ -340,3 +340,11 @@ def test_separation_endpoint_and_method_settings(client, pid):
     assert client.put(f"/api/projects/{pid}", json={"settings": bad}).status_code == 400
     bad = dict(s, sep_assign="x")
     assert client.put(f"/api/projects/{pid}", json={"settings": bad}).status_code == 400
+
+
+def test_status_reports_stale_code(client, monkeypatch):
+    import stringify.server as srv
+    assert client.get("/api/status").json()["stale"] is False
+    real = srv.code_mtime()
+    monkeypatch.setattr(srv, "code_mtime", lambda: real + 100)
+    assert client.get("/api/status").json()["stale"] is True
