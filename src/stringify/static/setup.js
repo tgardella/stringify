@@ -4,7 +4,17 @@ import { api, el, navigate, planLinks } from "/static/app.js";
 const DEFAULTS = {
   diameter_mm: 500, num_pins: 288, board: "white", thread_width_mm: 0.41, cell_mm: 1.75,
   target_lines: 2000, chunk_size: 60, min_pin_skip: 0, brightness: 0, contrast: 1, gamma: 1, lookahead: 3, density: 0,
+  focus: 0, focus_x: 0, focus_y: 0, focus_r: 0.5, detail: 0,
+  method: "blend", sep_colors: 0, sep_assign: [], sep_strict: 0.3,
 };
+const FOCUS_SLIDERS = [
+  { key: "focus", label: "Focus strength", min: 0, max: 1, step: 0.05, pct: true,
+    help: "How much more the planner cares about getting things right inside the dashed focus circle (up to 4× at its centre, fading out to normal at its edge). 0% = off." },
+  { key: "detail", label: "Detail boost", min: 0, max: 1, step: 0.05, pct: true,
+    help: "Sharpens fine detail (eyes, lips, edges) inside the focus circle before planning. The round preview shows the effect." },
+];
+const STRICT_SLIDER = { key: "sep_strict", label: "Keep threads in their areas", min: 0, max: 1, step: 0.05, pct: true,
+  help: "How strongly each thread is kept inside the areas you gave it. Higher = cleaner color areas, but straight lines can't avoid every crossing, so very high may leave gaps." };
 
 // Number fields. int:true fields are sent as integers.
 const BASIC_FIELDS = [
@@ -21,7 +31,7 @@ const BASIC_FIELDS = [
 ];
 const ADVANCED_FIELDS = [
   { key: "cell_mm", label: "Cell size", unit: "mm", step: 0.05, min: 0.1, int: false,
-    help: "Resolution of the internal simulation. Smaller is more precise but slower." },
+    help: "How big an area the planner blends together, like your eye does from across the room. Keep it at least 3× the thread width (1.2–2 mm for 0.41 mm thread). Too small and tones can't blend, so faces come out flat and washed out." },
   { key: "lookahead", label: "Lookahead", unit: "lines", step: 1, min: 1, int: true,
     help: "How many lines the planner thinks ahead. Higher can look better but is slower." },
   { key: "min_pin_skip", label: "Minimum pin skip", unit: "pins", step: 1, min: 0, int: true,
@@ -102,7 +112,7 @@ export async function render(root, params) {
         name: state.name, crop: state.crop, settings: state.settings, palette: state.palette });
       lastOk = true;
       if (edits === seq) state.crop = { ...p.crop };   // adopt the server's clamped crop only if untouched since
-      if (alive) { setStatus("Saved", "ok"); drawCropper(); }
+      if (alive) { setStatus("Saved", "ok"); drawCropper(); refreshSeparation(); }
       return true;
     } catch (err) {
       lastOk = false;
@@ -166,8 +176,9 @@ export async function render(root, params) {
   function adjustedImage(w, h) {
     const st = state.settings;
     const b = +st.brightness || 0, c = +st.contrast || 1, g = +st.gamma || 1;
-    if (b === 0 && c === 1 && g === 1) return img;
-    const key = `${w}x${h}|${b}|${c}|${g}`;
+    const bw = st.method === "bw";
+    if (b === 0 && c === 1 && g === 1 && !bw) return img;
+    const key = `${w}x${h}|${b}|${c}|${g}|${bw}`;
     if (adjCache.key !== key) {
       const ac = adjCache.canvas;
       ac.width = w; ac.height = h;
@@ -177,6 +188,7 @@ export async function render(root, params) {
       const px = data.data, lut = adjustLUT(b, c, g);
       for (let i = 0; i < px.length; i += 4) {
         px[i] = lut[px[i]]; px[i + 1] = lut[px[i + 1]]; px[i + 2] = lut[px[i + 2]];
+        if (bw) px[i] = px[i + 1] = px[i + 2] = Math.round(0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
       }
       actx.putImageData(data, 0, 0);
       adjCache.key = key;
@@ -223,7 +235,34 @@ export async function render(root, params) {
     // resize handle on the right edge
     ctx.fillStyle = "#ffffff";
     ctx.strokeStyle = "#2f6f6a"; ctx.lineWidth = 3 * dpr;
-    ctx.beginPath(); ctx.arc(cx + r, cy, HANDLE_R * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();    drawAdjThumb();
+    ctx.beginPath(); ctx.arc(cx + r, cy, HANDLE_R * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (focusOn()) {
+      const f = focusImg();
+      ctx.save();
+      ctx.setLineDash([8 * dpr, 6 * dpr]);
+      ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = "#4fd1ff";
+      ctx.beginPath(); ctx.arc(f.x * s, f.y * s, f.r * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = "#4fd1ff"; ctx.strokeStyle = "#0b3a4a"; ctx.lineWidth = 2 * dpr;
+      ctx.beginPath(); ctx.arc((f.x + f.r) * s, f.y * s, (HANDLE_R - 2) * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    drawAdjThumb();
+  }
+
+  // ---- detail focus circle (stored relative to the board: centre -1..1, radius 0..1) ----
+  const focusOn = () => (+state.settings.focus > 0) || (+state.settings.detail > 0);
+  function focusImg() {
+    const c = state.crop, st = state.settings;
+    return { x: c.cx + st.focus_x * c.r, y: c.cy + st.focus_y * c.r, r: st.focus_r * c.r };
+  }
+  function setFocusFromImg(x, y, r) {
+    const c = state.crop, st = state.settings;
+    const round = (v) => Math.round(v * 1000) / 1000;
+    let fx = (x - c.cx) / c.r, fy = (y - c.cy) / c.r;
+    const d = Math.hypot(fx, fy);
+    if (d > 0.95) { fx *= 0.95 / d; fy *= 0.95 / d; }          // centre stays on the board
+    st.focus_x = round(fx); st.focus_y = round(fy);
+    if (r !== undefined) st.focus_r = round(Math.min(1, Math.max(0.05, r / c.r)));
   }
 
   // pointer position in image pixels
@@ -233,12 +272,24 @@ export async function render(root, params) {
     return { x: (e.clientX - rect.left) * k, y: (e.clientY - rect.top) * k, k };
   }
   let drag = null;
+  function hitTest(p) {
+    const c = state.crop;
+    if (Math.hypot(p.x - (c.cx + c.r), p.y - c.cy) <= (HANDLE_R + 6) * p.k) return "resize";
+    if (focusOn()) {
+      const f = focusImg();
+      if (Math.hypot(p.x - (f.x + f.r), p.y - f.y) <= (HANDLE_R + 6) * p.k) return "focus-resize";
+      if (Math.hypot(p.x - f.x, p.y - f.y) <= f.r) return "focus-move";
+    }
+    if (Math.hypot(p.x - c.cx, p.y - c.cy) <= c.r) return "move";
+    return null;
+  }
   canvas.addEventListener("pointerdown", (e) => {
     const p = toImage(e), c = state.crop;
-    const onHandle = Math.hypot(p.x - (c.cx + c.r), p.y - c.cy) <= (HANDLE_R + 6) * p.k;
-    const inside = Math.hypot(p.x - c.cx, p.y - c.cy) <= c.r;
-    if (onHandle) drag = { mode: "resize" };
-    else if (inside) drag = { mode: "move", dx: p.x - c.cx, dy: p.y - c.cy };
+    const hit = hitTest(p);
+    if (hit === "resize") drag = { mode: "resize" };
+    else if (hit === "focus-resize") drag = { mode: "focus-resize" };
+    else if (hit === "focus-move") { const f = focusImg(); drag = { mode: "focus-move", dx: p.x - f.x, dy: p.y - f.y }; }
+    else if (hit === "move") drag = { mode: "move", dx: p.x - c.cx, dy: p.y - c.cy };
     else return;
     canvas.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -246,10 +297,18 @@ export async function render(root, params) {
   canvas.addEventListener("pointermove", (e) => {
     const p = toImage(e), c = state.crop;
     if (!drag) {
-      const nearHandle = Math.hypot(p.x - (c.cx + c.r), p.y - c.cy) <= (HANDLE_R + 6) * p.k;
-      const inside = Math.hypot(p.x - c.cx, p.y - c.cy) <= c.r;
-      canvas.style.cursor = nearHandle ? "ew-resize" : inside ? "move" : "default";
+      const hit = hitTest(p);
+      canvas.style.cursor = (hit === "resize" || hit === "focus-resize") ? "ew-resize" : hit ? "move" : "default";
       return;
+    }
+    if (drag.mode === "focus-move") {
+      setFocusFromImg(p.x - drag.dx, p.y - drag.dy);
+      drawCropper(); scheduleSave(); return;
+    }
+    if (drag.mode === "focus-resize") {
+      const f = focusImg();
+      setFocusFromImg(f.x, f.y, Math.hypot(p.x - f.x, p.y - f.y));
+      drawCropper(); scheduleSave(); return;
     }
     if (drag.mode === "move") { c.cx = p.x - drag.dx; c.cy = p.y - drag.dy; }
     else {
@@ -272,6 +331,14 @@ export async function render(root, params) {
   window.addEventListener("resize", onResize);
 
   // ---- settings form ---------------------------------------------------
+  // Cells much smaller than ~3 thread widths can't represent blended tones.
+  function checkCellSize() {
+    const cell = +state.settings.cell_mm, w = +state.settings.thread_width_mm;
+    const min = Math.round(3 * w * 100) / 100;
+    const bad = cell > 0 && w > 0 && cell < 3 * w;
+    cellWarn.classList.toggle("hidden", !bad);
+    if (bad) cellWarn.textContent = `Heads up: cell size ${cell} mm is too small for ${w} mm thread, so tones can't blend and the result will look flat and washed out. Use at least ${min} mm (Advanced → Cell size); 1.5 mm works well.`;
+  }
   function numberField(f) {
     const input = el("input", { type: "number", step: f.step, min: f.min, value: state.settings[f.key] });
     input.addEventListener("input", () => {
@@ -280,6 +347,7 @@ export async function render(root, params) {
       if (Number.isNaN(v)) return;
       state.settings[f.key] = v;
       if (f.key === "num_pins") drawCropper();
+      if (f.key === "cell_mm" || f.key === "thread_width_mm") checkCellSize();
       scheduleSave();
     });
     return el("label", { class: "field" },
@@ -309,6 +377,54 @@ export async function render(root, params) {
     t.fillRect(0, 0, S, S);
     t.drawImage(src, (c.cx - c.r) * s, (c.cy - c.r) * s, 2 * c.r * s, 2 * c.r * s, 0, 0, S, S);
     t.restore();
+    const st = state.settings;
+    if (st.method === "bw") previewLevels(t, S);
+    if (+st.detail > 0) previewDetail(t, S, st);
+    if (focusOn()) {
+      t.save();
+      t.setLineDash([6, 5]); t.lineWidth = 2; t.strokeStyle = "#4fd1ff";
+      t.beginPath(); t.arc(S / 2 + st.focus_x * S / 2, S / 2 + st.focus_y * S / 2, st.focus_r * S / 2, 0, Math.PI * 2); t.stroke();
+      t.restore();
+    }
+  }
+  // Black & white auto-levels (like imageprep.bw_levels): darkest ~1% -> black, lightest ~1% -> white.
+  function previewLevels(t, S) {
+    const data = t.getImageData(0, 0, S, S), px = data.data, hist = new Uint32Array(256);
+    let n = 0;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      if ((x + 0.5 - S / 2) ** 2 + (y + 0.5 - S / 2) ** 2 > (S / 2 - 1) ** 2) continue;
+      hist[px[(y * S + x) * 4]]++; n++;
+    }
+    let lo = 0, hi = 255, acc = 0;
+    for (; lo < 255 && (acc += hist[lo]) < n * 0.01; lo++);
+    acc = 0;
+    for (; hi > 0 && (acc += hist[hi]) < n * 0.01; hi--);
+    if (hi - lo < 3) return;
+    for (let i = 0; i < px.length; i += 4) {
+      const v = Math.max(0, Math.min(255, Math.round((px[i] - lo) * 255 / (hi - lo))));
+      px[i] = px[i + 1] = px[i + 2] = v;
+    }
+    t.putImageData(data, 0, 0);
+  }
+  // Same unsharp mask as imageprep.detail_boost, scaled to the preview's size.
+  const blurCanvas = document.createElement("canvas");
+  function previewDetail(t, S, st) {
+    blurCanvas.width = S; blurCanvas.height = S;
+    const b = blurCanvas.getContext("2d", { willReadFrequently: true });
+    b.filter = `blur(${(S / 160).toFixed(2)}px)`;
+    b.drawImage(adjThumb, 0, 0);
+    const orig = t.getImageData(0, 0, S, S), blur = b.getImageData(0, 0, S, S).data, px = orig.data;
+    const fx = S / 2 + st.focus_x * S / 2, fy = S / 2 + st.focus_y * S / 2, fr = Math.max(1, st.focus_r * S / 2);
+    const amt = 1.5 * st.detail;
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const d2 = ((x + 0.5 - fx) ** 2 + (y + 0.5 - fy) ** 2) / (fr * fr);
+        if (d2 >= 1) continue;
+        const m = amt * (1 - d2) * (1 - d2), i = (y * S + x) * 4;
+        for (let k = 0; k < 3; k++) px[i + k] = px[i + k] + m * (px[i + k] - blur[i + k]);
+      }
+    }
+    t.putImageData(orig, 0, 0);
   }
   function redrawAdjusted() { drawCropper(); }
   function sliderField(f) {
@@ -345,6 +461,10 @@ export async function render(root, params) {
           redrawAdjusted(); scheduleSave();
         } }, "Reset adjustments")),
       adjThumb));
+  const focusPanel = el("section", { class: "panel" },
+    el("h2", {}, "Detail focus"),
+    el("p", { class: "hint" }, "Spend more lines where it matters, like a face. Raise Focus strength or Detail boost, then drag the dashed blue circle on the photo onto the face; drag its blue handle to resize it."),
+    el("div", { class: "fields" }, ...FOCUS_SLIDERS.map(sliderField)));
   const advanced = el("details", { class: "panel" },
     el("summary", {}, "Advanced"),
     el("div", { class: "fields" }, ...ADVANCED_FIELDS.map(numberField)));
@@ -360,7 +480,11 @@ export async function render(root, params) {
   const sameHex = (a, b) => a.toUpperCase() === b.toUpperCase();
   const dotEl = (hex) => el("span", { class: "dot", style: `background:${hex}` });
 
+  let lastPaletteKey = state.palette.map((c) => c.hex).join(",");
   function drawPalette() {
+    const key = state.palette.map((c) => c.hex).join(",");
+    if (key !== lastPaletteKey) { state.settings.sep_assign = []; lastPaletteKey = key; }
+    if (typeof checkBw === "function") checkBw();
     paletteChips.replaceChildren(...(state.palette.length ? state.palette.map((c, i) =>
       el("span", { class: "chip" }, dotEl(c.hex), c.name,
         el("button", { type: "button", "aria-label": `Remove ${c.name}`, title: "Remove from palette",
@@ -509,8 +633,121 @@ export async function render(root, params) {
         el("span", { class: "hint" }, " Choose a photo of your spool, then click the thread to read its color."),
         dropFile, dropHint, dropCanvas)));
 
+  // ---- planner: blend or color separation ------------------------------
+  const sepBox = el("div", { class: "sep-box" });
+  const sepRows = el("div", { class: "sep-rows" });
+  const sepImg = el("img", { class: "sep-img", alt: "Your photo re-drawn in the assigned threads" });
+  const sepMsg = el("p", { class: "hint", role: "status" });
+  const sepCount = el("input", { type: "number", min: 0, max: 10, step: 1, value: state.settings.sep_colors,
+    "aria-label": "Number of photo colors" });
+  sepCount.addEventListener("input", () => {
+    const v = parseInt(sepCount.value, 10);
+    if (!(v === 0 || (v >= 2 && v <= 10))) return;
+    state.settings.sep_colors = v;
+    state.settings.sep_assign = [];          // new colors: start from the automatic matches
+    scheduleSave();
+  });
+  let sepSeq = 0, sepData = null;
+  async function refreshSeparation() {
+    if (state.settings.method !== "separate" || !state.palette.length) return;
+    const seq = ++sepSeq;
+    sepMsg.textContent = "Updating…";
+    try {
+      const m = await api("GET", `/api/projects/${encodeURIComponent(pid)}/separation`);
+      if (!alive || seq !== sepSeq) return;
+      sepData = m;
+      sepImg.src = m.image;
+      drawSepRows();
+      sepMsg.textContent = "";
+    } catch (err) {
+      if (alive && seq === sepSeq) sepMsg.textContent = err.message;
+    }
+  }
+  function drawSepRows() {
+    if (!sepData) return;
+    const m = sepData;
+    const name = (t) => (t < 0 ? "Board (no thread)" : state.palette[t]?.name ?? "?");
+    sepRows.replaceChildren(...m.colors.map((hex, j) => {
+      const sel = el("select", { "aria-label": `Thread for photo color ${j + 1}` },
+        ...state.palette.map((c, t) => el("option", { value: t, selected: m.assign[j] === t }, c.name)),
+        el("option", { value: -1, selected: m.assign[j] === -1 }, "Board (no thread)"));
+      sel.addEventListener("change", () => {
+        const a = m.assign.slice();
+        a[j] = parseInt(sel.value, 10);
+        m.assign = a;
+        state.settings.sep_assign = a;
+        scheduleSave();
+      });
+      const target = m.assign[j] < 0 ? (state.settings.board === "black" ? "#000000" : "#FFFFFF") : state.palette[m.assign[j]]?.hex;
+      return el("div", { class: "sep-row" },
+        el("span", { class: "dot big", style: `background:${hex}`, title: `Photo color ${hex}` }),
+        el("span", { class: "sep-share", title: "How much of the picture is this photo color (not how many lines it will get)" }, `${Math.round(m.share[j] * 100)}%`),
+        el("span", { class: "sep-arrow", "aria-hidden": "true" }, "→"),
+        el("span", { class: "dot big", style: `background:${target}` }),
+        sel,
+        m.assign[j] !== m.auto[j] ? el("span", { class: "hint" }, `(auto: ${name(m.auto[j])})`) : null);
+    }));
+  }
+  function methodToggle() {
+    const mk = (val, text) => el("label", {},
+      el("input", { type: "radio", name: "method", value: val, checked: state.settings.method === val,
+        onchange: () => { state.settings.method = val; showMethod(); scheduleSave(); } }), text);
+    return el("div", { class: "toggle" }, mk("blend", "Blend"), mk("separate", "Color separation"), mk("bw", "Black & white"));
+  }
+  const bwBox = el("div", { class: "sep-box" });
+  const bwWarn = el("p", { class: "warn hidden", role: "status" });
+  const isNeutral = (hex) => {
+    const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return Math.max(...v) - Math.min(...v) <= 24;
+  };
+  function checkBw() {
+    const colored = state.palette.filter((c) => !isNeutral(c.hex));
+    const on = state.settings.method === "bw" && colored.length > 0;
+    bwWarn.classList.toggle("hidden", !on);
+    if (on) bwWarn.replaceChildren(
+      `Black & white works with black, white and grey threads. ${colored.map((c) => c.name).join(", ")} will show as color in the result. `,
+      el("button", { type: "button", class: "small", onclick: useNeutrals }, "Use my neutral threads instead"));
+  }
+  function useNeutrals() {
+    const board = state.settings.board === "black" ? "#000000" : "#FFFFFF";
+    state.palette = state.inventory.filter((c) => isNeutral(c.hex) && c.hex.toUpperCase() !== board)
+      .map((c) => ({ name: c.name, hex: c.hex.toUpperCase() }));
+    drawPalette(); scheduleSave();
+  }
+  bwBox.append(
+    el("p", { class: "hint" }, "The photo is read as greys only, then stretched so its darkest part is black and its lightest part is white (the photo above shows this). Use black, white and/or grey threads: on a white board, Black (+ Grey) builds the shadows; on a black board, White (+ Grey) builds the highlights. \"Suggest colors\" only picks neutral threads in this mode."),
+    bwWarn);
+  function showMethod() {
+    const m = state.settings.method;
+    sepBox.classList.toggle("hidden", m !== "separate");
+    bwBox.classList.toggle("hidden", m !== "bw");
+    checkBw();
+    drawCropper();
+    if (m === "separate") refreshSeparation();
+  }
+  sepBox.append(
+    el("p", { class: "hint" }, "The app finds the main colors in your framed photo and matches each one to a thread, or to the bare board. The % is how much of the picture each photo color covers (not a line count). Change any match below; an area you give a different thread is drawn in that thread, keeping its light and dark detail. The picture shows your photo re-drawn in those threads, which is what the plan will aim for. Lines still cross other areas (they're straight), so expect some mixing."),
+    el("div", { class: "sep-layout" },
+      el("div", {},
+        el("label", { class: "field" },
+          el("span", { class: "lbl" }, "Photo colors"), sepCount,
+          el("span", { class: "help" }, "How many colors to split the photo into. 0 = automatic (number of threads + 1).")),
+        sepRows,
+        el("button", { type: "button", class: "small", onclick: () => {
+          state.settings.sep_assign = []; scheduleSave();
+        } }, "Reset to automatic"),
+        sepMsg),
+      sepImg),
+    el("div", { class: "fields" }, sliderField(STRICT_SLIDER)));
+  const plannerPanel = el("section", { class: "panel" },
+    el("h2", {}, "4. Planner"),
+    methodToggle(),
+    el("p", { class: "hint" }, "Blend: every thread may go anywhere; the planner mixes them to match the photo as closely as it can (best accuracy). Color separation: you decide which thread covers which part of the picture, for bolder, cleaner color areas. Black & white: the classic look, using only black, white and grey threads."),
+    sepBox, bwBox);
+
   // ---- generate --------------------------------------------------------
   const generateMsg = el("span", { class: "error", role: "alert" });
+  const cellWarn = el("p", { class: "warn hidden", role: "status" });
   const generateHint = el("span", { class: "hint" });
   const generateBtn = el("button", { type: "button", class: "primary", onclick: generate }, "Generate plan");
 
@@ -536,9 +773,11 @@ export async function render(root, params) {
   // ---- assemble --------------------------------------------------------
   root.replaceChildren(head,
     el("div", { class: "setup-grid" },
-      el("div", {}, cropPanel, adjust),
-      el("div", {}, basics, palettePanel, advanced)),
-    el("div", { class: "panel generate-bar" }, generateBtn, generateHint, generateMsg));
+      el("div", {}, cropPanel, adjust, focusPanel),
+      el("div", {}, basics, palettePanel, plannerPanel, advanced)),
+    el("div", { class: "panel generate-bar" }, generateBtn, generateHint, generateMsg, cellWarn));
+  checkCellSize();
+  showMethod();
   fitCanvas(); clampCrop(); drawCropper();
   drawPalette(); drawInventory();
   setStatus("");

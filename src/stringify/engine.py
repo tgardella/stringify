@@ -7,7 +7,7 @@ from typing import Callable
 
 import numpy as np
 
-from .color import hex_to_linear, linear_to_srgb
+from .color import hex_to_linear, linear_to_lab, linear_to_srgb
 from .config import Settings, ThreadColor
 from .imageprep import Target
 from .kernels import add_coverage, best_any_pair, best_from_pin, composite, total_error
@@ -69,6 +69,19 @@ def density_lambda(density: float) -> float:
     return DENSITY_SCALE * float(density) ** 2
 
 
+# Fill density only rewards covering board where the photo actually differs from the board:
+# cells within this CIELAB distance of the board color earn proportionally less credit, so on
+# a black board dark areas are left dark instead of being filled with thread.
+DENSITY_FULL_DE = 25.0
+
+
+def _uncovered_need(target: Target, board_hex: str) -> np.ndarray:
+    """Initial coverage per cell: 1 where the photo matches the board (nothing to fill)."""
+    board = linear_to_lab(hex_to_linear(board_hex))
+    de = np.sqrt(((target.lab - board) ** 2).sum(axis=1))
+    return (1.0 - np.clip(de / DENSITY_FULL_DE, 0.0, 1.0)).astype(np.float32)
+
+
 def _frame(canvas: np.ndarray, g: int) -> np.ndarray:
     srgb = linear_to_srgb(canvas)
     return np.round(srgb * 255).clip(0, 255).astype(np.uint8).reshape(g, g, 3)
@@ -77,23 +90,24 @@ def _frame(canvas: np.ndarray, g: int) -> np.ndarray:
 class _State:
     """Line cache + target arrays shared by the lookahead and the chunk runner."""
 
-    def __init__(self, lc: LineCache, target: Target, lam: float = 0.0):
+    def __init__(self, lc: LineCache, target: Target, lam: float = 0.0, board_hex: str | None = None):
         self.lc = lc
         self.lam = float(lam)
-        self.cov = np.zeros(target.weight.shape[0], np.float32)
+        self.cov = (np.zeros(target.weight.shape[0], np.float32) if board_hex is None
+                    else _uncovered_need(target, board_hex))
         self.lab = target.lab
         self.weight = target.weight
 
-    def any_pair(self, used, canvas, col):
+    def any_pair(self, used, canvas, col, bias):
         lc = self.lc
         a, b, d = best_any_pair(lc.offsets, lc.idx, lc.alpha, lc.pair_a, lc.pair_b,
-                                used, canvas, self.lab, self.weight, col, self.cov, self.lam)
+                                used, canvas, self.lab, self.weight, col, self.cov, self.lam, bias)
         return int(a), int(b), float(d)
 
-    def from_pin(self, pin, used, canvas, col):
+    def from_pin(self, pin, used, canvas, col, bias):
         lc = self.lc
         dest, d = best_from_pin(pin, lc.offsets, lc.idx, lc.alpha, lc.pair_index,
-                                used, canvas, self.lab, self.weight, col, self.cov, self.lam)
+                                used, canvas, self.lab, self.weight, col, self.cov, self.lam, bias)
         return int(dest), float(d)
 
     def draw(self, a, b, used, canvas, col):
@@ -104,7 +118,7 @@ class _State:
         add_coverage(self.cov, lc.idx[s:e], lc.alpha[s:e])
         used[p] = True
 
-    def lookahead_gain(self, pos, used, canvas, col, n) -> float:
+    def lookahead_gain(self, pos, used, canvas, col, n, bias) -> float:
         """Mean error reduction per line of a greedy `n`-line run on scratch copies.
 
         Stops at the first line that would not reduce error; -inf if none does.
@@ -113,20 +127,20 @@ class _State:
         used = used.copy()
         real_cov, self.cov = self.cov, self.cov.copy()
         try:
-            return self._lookahead(pos, used, canvas, col, n)
+            return self._lookahead(pos, used, canvas, col, n, bias)
         finally:
             self.cov = real_cov
 
-    def _lookahead(self, pos, used, canvas, col, n) -> float:
+    def _lookahead(self, pos, used, canvas, col, n, bias) -> float:
         total = 0.0
         found = 0
         for _ in range(n):
             if pos is None:
-                a, b, d = self.any_pair(used, canvas, col)
+                a, b, d = self.any_pair(used, canvas, col, bias)
                 if a < 0 or not d < 0:
                     break
             else:
-                b, d = self.from_pin(pos, used, canvas, col)
+                b, d = self.from_pin(pos, used, canvas, col, bias)
                 if b < 0 or not d < 0:
                     break
                 a = pos
@@ -153,9 +167,15 @@ def generate(
     g = settings.grid_size()
     if target.grid_size != g:
         raise ValueError(f"target grid {target.grid_size} != settings grid {g}")
+    if settings.method == "separate":
+        # aim at the photo re-drawn in the assigned threads; keep each thread in its areas
+        from .separate import prepare_separation
+        target, biases = prepare_separation(target, settings, palette)
+    else:
+        biases = [np.zeros(target.weight.shape[0], np.float32) for _ in palette]
 
     lc = LineCache(settings.num_pins, g, settings.width_cells(), settings.effective_min_skip())
-    st = _State(lc, target, density_lambda(settings.density))
+    st = _State(lc, target, density_lambda(settings.density), settings.board_hex())
     n_pairs = lc.pair_a.shape[0]
     cols = [hex_to_linear(c.hex).astype(np.float32) for c in palette]
     canvas = np.empty((g * g, 3), np.float32)
@@ -183,7 +203,7 @@ def generate(
         for c in range(len(palette)):
             if c in exhausted:
                 continue
-            gain = st.lookahead_gain(pos[c], used[c], canvas, cols[c], settings.lookahead)
+            gain = st.lookahead_gain(pos[c], used[c], canvas, cols[c], settings.lookahead, biases[c])
             if gain > best_gain:
                 best_c, best_gain = c, gain
         if best_c < 0:
@@ -194,7 +214,7 @@ def generate(
         budget = min(settings.chunk_size, settings.target_lines - total)
         chunk = None
         if pos[c] is None:
-            a, b, d = st.any_pair(used[c], canvas, col)
+            a, b, d = st.any_pair(used[c], canvas, col, biases[c])
             if a >= 0 and d < 0:
                 st.draw(a, b, used[c], canvas, col)
                 chunk = Chunk(c, [a + 1, b + 1])
@@ -208,7 +228,7 @@ def generate(
                 if cancelled_now():
                     cancelled = True
                     break
-                dest, d = st.from_pin(pos[c], used[c], canvas, col)
+                dest, d = st.from_pin(pos[c], used[c], canvas, col, biases[c])
                 if dest < 0 or not d < 0:
                     break
                 st.draw(pos[c], dest, used[c], canvas, col)

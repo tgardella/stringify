@@ -1,8 +1,10 @@
 """FastAPI server: project API, background generation/suggestion jobs, static front end."""
 from __future__ import annotations
-import time
 
+import base64
+import dataclasses
 import io
+import time
 import secrets
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -24,14 +26,29 @@ from .engine import generate
 from .imageprep import build_target, circle_mask, clamp_crop, load_image
 from .instructions import thread_lengths_m
 from .render import hires_cell_mm, render_result
+from .separate import prepare_separation, separation_map
 from .storage import Store
 from .suggest import suggest_palette
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MIN_PREVIEW_PX = 600
+SEPARATION_PREVIEW_GRID = 320   # cells across for the setup screen's separation map
 
-_INT_FIELDS = {"num_pins", "target_lines", "chunk_size", "min_pin_skip", "lookahead"}
-_FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "contrast", "gamma", "density"}
+_INT_FIELDS = {"num_pins", "target_lines", "chunk_size", "min_pin_skip", "lookahead", "sep_colors"}
+_FLOAT_FIELDS = {"diameter_mm", "thread_width_mm", "cell_mm", "brightness", "contrast", "gamma", "density",
+                 "focus", "focus_x", "focus_y", "focus_r", "detail", "sep_strict"}
+
+
+_PKG_DIR = Path(__file__).resolve().parent
+
+
+def code_mtime() -> float:
+    """Newest modification time of the app's own code files (Python and front end)."""
+    newest = 0.0
+    for f in _PKG_DIR.rglob("*"):
+        if f.suffix in (".py", ".js", ".css", ".html") and f.is_file():
+            newest = max(newest, f.stat().st_mtime)
+    return newest
 
 
 def _bad(msg: str) -> HTTPException:
@@ -52,6 +69,8 @@ def _parse_settings(d) -> Settings:
     for k in _FLOAT_FIELDS:
         if k in d and not _is_num(d[k]):
             raise _bad(f"{k} must be a number")
+    if "method" in d and not isinstance(d["method"], str):
+        raise _bad("method must be a string")
     try:
         s = Settings.from_dict(d)
         s.validate()
@@ -247,13 +266,14 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
 
     # ---- inventory --------------------------------------------------------
     started = time.time()
+    code_at_start = code_mtime()
 
     @app.get("/api/status")
     def status():
-        """Lets the launcher tell whether this server predates the code on disk."""
+        """Lets the launcher and the page tell whether this server predates the code on disk."""
         with lock:
             busy = any(j["state"] in ("running", "queued") for j in jobs.values())
-        return {"started": started, "busy": busy}
+        return {"started": started, "busy": busy, "stale": code_mtime() > code_at_start + 1}
 
     @app.get("/api/inventory")
     def get_inventory():
@@ -424,7 +444,7 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
         is a result, otherwise the project's current ones."""
         project(pid)
         try:
-            img, crop, settings, _ = job_inputs(pid)
+            img, crop, settings, palette = job_inputs(pid)
             res = store.load_result(pid)
             if res is not None:
                 settings = res.settings
@@ -432,11 +452,33 @@ def create_app(store: Store, allowed_hosts=("localhost", "127.0.0.1")) -> FastAP
         except (SettingsError, TypeError, ValueError) as e:
             raise _bad(str(e))
         t = build_target(img, crop, settings)
+        if settings.method == "separate":
+            palette = res.palette if res is not None else palette
+            t, _ = prepare_separation(t, settings, palette)
         g = t.grid_size
         rgb = (np.clip(linear_to_srgb(t.lin), 0, 1) * 255 + 0.5).astype(np.uint8)
         rgb = rgb.reshape(g, g, 3).copy()
         rgb[circle_mask(g).reshape(g, g) == 0] = 128
         return _png(_upscale(Image.fromarray(rgb)))
+
+    @app.get("/api/projects/{pid}/separation")
+    def separation(pid: str):
+        """Photo colors, their thread assignment and the separated image, from the project's
+        current (saved) settings. Computed at a capped resolution so it is quick."""
+        project(pid)
+        try:
+            img, crop, settings, palette = job_inputs(pid)
+        except (SettingsError, TypeError, ValueError) as e:
+            raise _bad(str(e))
+        if not palette:
+            raise _bad("add at least one thread color first")
+        cell = max(settings.cell_mm, settings.diameter_mm / SEPARATION_PREVIEW_GRID)
+        settings = dataclasses.replace(settings, cell_mm=cell)
+        m = separation_map(build_target(img, crop, settings), settings, palette)
+        buf = io.BytesIO()
+        m.pop("image").save(buf, "PNG")
+        m["image"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        return m
 
     @app.post("/api/projects/{pid}/approve")
     def approve(pid: str):

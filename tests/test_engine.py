@@ -225,3 +225,14 @@ def test_density_zero_matches_default():
 def test_density_validated(bad):
     with pytest.raises(SettingsError):
         _small(density=bad).validate()
+
+
+def test_density_does_not_fill_areas_that_match_the_board():
+    # all-black photo on a black board: nothing to fill, even at high density
+    from stringify.imageprep import build_target
+    from stringify.config import Crop
+    from PIL import Image
+    s = _small(board="black", density=1.0, target_lines=200)
+    t = build_target(Image.new("RGB", (100, 100), "black"), Crop(50, 50, 50), s)
+    r = generate(t, s, [ThreadColor("White", "#FFFFFF")])
+    assert r.total_lines() == 0

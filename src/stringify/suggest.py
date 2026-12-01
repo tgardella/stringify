@@ -6,6 +6,7 @@ from typing import Callable
 
 from PIL import Image
 
+from .color import is_neutral
 from .config import Crop, Settings, ThreadColor
 from .engine import generate
 from .imageprep import build_target
@@ -34,6 +35,8 @@ def suggest_palette(
     seen = {board}
     candidates: list[ThreadColor] = []
     for c in inventory:
+        if settings.method == "bw" and not is_neutral(c.hex):
+            continue                      # black & white uses only neutral threads
         if c.hex not in seen:
             seen.add(c.hex)
             candidates.append(c)
